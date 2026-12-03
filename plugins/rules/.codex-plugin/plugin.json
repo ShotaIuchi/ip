@@ -1,6 +1,6 @@
 {
   "name": "rules",
-  "version": "0.5.0",
-  "description": "Always-on working rules injected into every session and subagent (answer-only for questions, stay within the requested scope and list unrelated issues at the end instead of fixing them, verify before concluding, no effort-driven compromises, recommended option first with compromises allowed only for concrete non-effort blockers and labeled with the reason, each option self-contained with pros and cons and the recommendation explained by comparison)",
+  "version": "0.6.0",
+  "description": "Always-on working rules injected into every session and subagent (answer-only for questions, stay within the requested scope and list unrelated issues noticed while working at the end instead of fixing them, without searching for them, verify before concluding, no effort-driven compromises, recommended option first with compromises allowed only for concrete non-effort blockers and labeled with the reason, each option self-contained with pros and cons and the recommendation explained by comparison)",
   "author": { "name": "ShotaIuchi" }
 }
