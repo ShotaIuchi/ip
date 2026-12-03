@@ -1,11 +1,14 @@
 {
-  "description": "Inject the rules in rules/*.md into every session and subagent",
+  "description": "Inject the rules in rules/*.md into every session and subagent, and the scout mode rule while it is on",
   "hooks": {
     "SessionStart": [
       { "hooks": [ { "type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/inject.py\" SessionStart" } ] }
     ],
     "SubagentStart": [
       { "hooks": [ { "type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/inject.py\" SubagentStart" } ] }
+    ],
+    "UserPromptSubmit": [
+      { "hooks": [ { "type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/inject.py\" UserPromptSubmit" } ] }
     ]
   }
 }
