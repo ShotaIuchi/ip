@@ -11,6 +11,7 @@ Claude Code と Codex 向けの個人用プラグインマーケットプレイ�
 | | | `build` | 仕様をもとに新しい文脈のサブエージェントで実装し、チェック・仕様との照合・レビュー・修正を問題が無くなるまで繰り返す（最大3周）。仕様からずれる必要があるときだけ質問する。`--with <AI>` でレビューに別の AI を加える |
 | [design](plugins/design) | 0.1.0 | `service` | サービス全体の設計をユーザーと詰めて、設計文書（用語集・構想・要求仕様・基本設計・ロードマップ・判断記録）を書く。各リポジトリにある書き方の決まりを、プラグインの版にそろえる |
 | | | `decision` | 設計の判断を1件、ADR（MADR に合わせた形）として `docs/decisions/` に記録する |
+| [disk](plugins/disk) | 0.1.0 | `clean` | ディスク容量を何が食っているかを調べ（Docker・git の worktree・依存とビルドの出力・パッケージマネージャ・Xcode・Android・アプリのキャッシュ・ゴミ箱に加え、ホームを掘って大きいものの正体を探す）、大きい順に「安全・注意・危険」の3段階で一覧にする。消すのは、選ばれて、消すコマンドを見て同意したものだけ。各ツールのコマンドを優先し、「危険」と掘って見つけたものは1件ずつ中身と根拠を見せてから消す。worktree は、git が断らずに消すもの（無視されたファイル・skip-worktree の変更・submodule のコミット）も調べる |
 | [git-kit](plugins/git-kit) | 0.2.0 | `commit` | 変更を意味ごとのコミットに分け、分け方を確認してからコミットする |
 | | | `merge` | 今いるブランチに別のブランチ（引数なしなら既定のブランチ）を取り込む。git がコンフリクトにしない論理的なぶつかり（引数・名前の変更と新しい呼び出し、マイグレーションの番号、依存とロックファイル など）をマージの前後で探し、試しのマージでチェックを回して、マージで生まれた問題を直してから、確認を取って確定する。push はしない |
 | [quick](plugins/quick) | 0.1.0 | `hs` | 軽い依頼（`/hs push して` など）を、その1回だけ最新の Sonnet・medium エフォートで処理する。会話の流れはそのまま見え、次のターンから元のモデルに戻る。自分で打ったときだけ動く（AI からは呼ばない）。Codex でモデルとエフォートの指定が効くかは確かめていない |
@@ -96,6 +97,7 @@ Codex では `$` を入力して `<plugin>:<skill>` を選びます。
 /plugin marketplace add ShotaIuchi/ip
 /plugin install design@ip
 /plugin install dev@ip
+/plugin install disk@ip
 /plugin install git-kit@ip
 /plugin install read@ip
 /plugin install review@ip
@@ -109,6 +111,7 @@ Codex では `$` を入力して `<plugin>:<skill>` を選びます。
 codex plugin marketplace add ShotaIuchi/ip
 codex plugin add design@ip
 codex plugin add dev@ip
+codex plugin add disk@ip
 codex plugin add git-kit@ip
 codex plugin add read@ip
 codex plugin add review@ip
@@ -124,6 +127,7 @@ Copilot CLI は `.claude-plugin/` をそのまま読むので、追加のマニ�
 copilot plugin marketplace add ShotaIuchi/ip
 copilot plugin install design@ip
 copilot plugin install dev@ip
+copilot plugin install disk@ip
 copilot plugin install git-kit@ip
 copilot plugin install read@ip
 copilot plugin install review@ip
@@ -144,6 +148,7 @@ copilot plugin install tracker@ip
 claude plugin marketplace update ip
 claude plugin update design@ip
 claude plugin update dev@ip
+claude plugin update disk@ip
 claude plugin update git-kit@ip
 claude plugin update read@ip
 claude plugin update review@ip
@@ -186,6 +191,7 @@ python3 -m unittest discover -s tests -v
 リポジトリの整合性（マニフェストの JSON、2つのマニフェストと上の表のバージョン）と、
 `review:review` の SKILL.md にある別の AI のコマンドに、決めた権限のオプションと `IP_PEER=1` が入っていること、
 `git-kit:merge` の SKILL.md の frontmatter と長さ（指示の水準に留まっているか）、試しのマージのコマンド、コードブロックに push などの扱わないコマンドが無いことを確かめます。
+`disk:clean` は、frontmatter と長さ、参照ファイル、worktree の確かめ方が git の断らずに消すもの（無視されたファイル・skip-worktree・submodule）と失敗・マージやリベースの途中の状態・中で動いているプロセスを調べること、測るときにエラー出力を捨てないこと、Docker のビルド中の判定が常駐のプロセスに一致しないこと、`.venv` が「安全」でないこと、止まっているコンテナだけが使うイメージも数えること、使用中の照合（開いているプロセスの一覧）がパス全体で一致すること、コマンドがユーザーの別名と関数を避けること（`command`・`builtin cd`・`sh` に渡す）、`brew cleanup` に `HOMEBREW_NO_AUTOREMOVE=1` が付くこと、使わないコマンド（`sudo`、`docker system prune` など）がコードに無いことを確かめます。
 `tracker` は構造だけを確かめます（frontmatter と長さ、参照ファイルの動詞の見出し、運用ファイルの書き方の見出しと取り込み元の表、
 取り込み元の種類ごとの節と版の印の種類、ビューとフォーマットの書き方の項目・既定のビューと組み込みのフォーマット・参照ファイルの `## ライブ`、ページのテンプレートの印と `render.js`・`runtime.js` の安全の決まり、`dev:decompose` にツールごとの操作が無いこと、実在の値や認証情報を書かせる指示が無いこと）。
 

@@ -44,6 +44,11 @@
       "name": "quick",
       "source": "./plugins/quick",
       "description": "Run light requests on a faster model for one turn (Sonnet or Haiku)"
+    },
+    {
+      "name": "disk",
+      "source": "./plugins/disk",
+      "description": "Find what fills the disk (Docker, worktrees, caches, simulators, emulators) and clean only what you pick"
     }
   ]
 }

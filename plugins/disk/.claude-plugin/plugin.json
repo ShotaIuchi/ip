@@ -1,0 +1,6 @@
+{
+  "name": "disk",
+  "version": "0.1.0",
+  "description": "Find what fills the disk (Docker, worktrees, caches, simulators, emulators) and clean only what you pick",
+  "author": { "name": "ShotaIuchi" }
+}
