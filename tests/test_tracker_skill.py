@@ -147,17 +147,22 @@ class ManifestTest(unittest.TestCase):
             with self.subTest(kind=kind):
                 manifest = load(TRACKER / kind / "plugin.json")
                 self.assertEqual(manifest["name"], "tracker")
-                self.assertEqual(manifest["version"], "0.5.0")
+                # tracker reached 0.5.0 with external rule sources; later changes may raise it further
+                version = tuple(int(part) for part in manifest["version"].split("."))
+                self.assertGreaterEqual(version, (0, 5, 0))
         sources = {e["name"]: e["source"] for e in load(ROOT / ".claude-plugin" / "marketplace.json")["plugins"]}
         self.assertEqual(sources.get("tracker"), "./plugins/tracker")
 
     def test_versions_and_readme(self):  # AC-8, sources AC-1
         for kind in (".claude-plugin", ".codex-plugin"):
             with self.subTest(kind=kind):
-                self.assertEqual(load(DEV / kind / "plugin.json")["version"], "0.4.0")
+                # dev moved decompose onto tracker in 0.4.0; later dev changes may raise it further
+                version = tuple(int(part) for part in load(DEV / kind / "plugin.json")["version"].split("."))
+                self.assertGreaterEqual(version, (0, 4, 0))
         readme = read(ROOT / "README.md")
-        self.assertRegex(readme, r"(?m)^\| \[dev\]\(plugins/dev\) \| 0\.4\.0 \|")
-        self.assertRegex(readme, r"(?m)^\| \[tracker\]\(plugins/tracker\) \| 0\.5\.0 \|")
+        # test_repo checks that the README version equals the manifests
+        self.assertRegex(readme, r"(?m)^\| \[dev\]\(plugins/dev\) \| \d+\.\d+\.\d+ \|")
+        self.assertRegex(readme, r"(?m)^\| \[tracker\]\(plugins/tracker\) \| \d+\.\d+\.\d+ \|")
         for line in ("/plugin install tracker@ip", "codex plugin add tracker@ip", "copilot plugin install tracker@ip",
                      "claude plugin update tracker@ip"):
             with self.subTest(line=line):
