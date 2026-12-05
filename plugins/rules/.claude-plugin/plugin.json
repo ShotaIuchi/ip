@@ -1,6 +1,6 @@
 {
   "name": "rules",
-  "version": "0.8.0",
+  "version": "0.9.0",
   "description": "Always-on working rules injected into every session and subagent (answer-only for questions, stay within the requested scope and list unrelated issues noticed while working at the end instead of fixing them, without searching for them, verify before concluding, no effort-driven compromises, how widely to change and what to recommend set by the kind of work (best practice for design, new code and refactors; for bug fixes the correct fix that changes behavior in the smallest area, a wider root fix only when the narrow one would only hide the symptom or be bad design, and a stop to ask before other features' behavior changes), recommended option first with compromises allowed only for concrete non-effort blockers and labeled with the reason, each option self-contained with pros and cons and the recommendation explained by comparison), plus an optional per-session scout mode (/rules:scout on|off) that also looks for unrelated issues around the touched code and reports them without fixing",
   "author": { "name": "ShotaIuchi" }
 }

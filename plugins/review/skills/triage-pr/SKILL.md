@@ -15,12 +15,12 @@ PR のレビューコメントを集め、対応が必要なものを直し、�
 返信しておくことで、レビュアー（や `review-pr` スキルの再レビュー）がどのコミットで直ったかを追え、
 次回このスキルを実行した時に同じコメントを二重に処理しなくて済む。
 
-## 絶対に守ること
+## 守ること
 
-- **push とコメントへの返信の前に、必ずユーザーの確認を取る。** どちらも外から見える操作である。
+- **push とコメントへの返信の前に、ユーザーの確認を取る。** どちらも外から見える操作である。
 - force push、自動 rebase はしない。
 - 質問・議論・承認のコメントには返信しない（直したコメントにだけ返信する）。
-- 作業が終わったら（途中で止まった場合も）、必ず元のブランチに戻る。
+- 作業が終わったら（途中で止まった場合も）、元のブランチに戻る。
 
 ## Step 1 — 対象のPRを決める
 
@@ -57,18 +57,40 @@ PRが複数ある場合は **1件ずつ順番に** 処理する（並列にす�
 
 PRのフィードバックは3か所に分かれている。全部集める。
 
-**1. 行に付いたコメント（スレッド）** — 解決済みかどうかを知るため GraphQL で取る:
+**1. 行に付いたコメント（スレッド）** — 解決済みかどうかを知るため GraphQL で取る。
+1回で返るのはスレッド100件・1スレッドのコメント100件までなので、残りがあればページを送って全部取る（途中で止めると、残りのコメントを黙って落とす）:
 
 ```bash
 gh api graphql -f owner=<owner> -f repo=<repo> -F num=<number> -f query='
-query($owner:String!,$repo:String!,$num:Int!){
+query($owner:String!,$repo:String!,$num:Int!,$cursor:String){
   repository(owner:$owner,name:$repo){
     pullRequest(number:$num){
-      reviewThreads(first:100){
+      reviewThreads(first:100,after:$cursor){
+        pageInfo{ hasNextPage endCursor }
         nodes{
           id isResolved isOutdated path line
-          comments(first:50){ nodes{ databaseId author{login} body url createdAt } }
+          comments(first:100){
+            pageInfo{ hasNextPage endCursor }
+            nodes{ databaseId author{login} body url createdAt }
+          }
         }
+      }
+    }
+  }
+}'
+```
+
+`reviewThreads.pageInfo.hasNextPage` が true なら、`-f cursor=<その endCursor>` を足して同じコマンドを実行し、false になるまで繰り返す。
+スレッドの `comments.pageInfo.hasNextPage` が true なら、そのスレッドの残りのコメントを、false になるまで次で取る:
+
+```bash
+gh api graphql -f id=<スレッドの id> -f cursor=<そのスレッドの comments.pageInfo.endCursor> -f query='
+query($id:ID!,$cursor:String){
+  node(id:$id){
+    ... on PullRequestReviewThread{
+      comments(first:100,after:$cursor){
+        pageInfo{ hasNextPage endCursor }
+        nodes{ databaseId author{login} body url createdAt }
       }
     }
   }
@@ -116,6 +138,8 @@ gh api repos/<owner>/<repo>/issues/<number>/comments --paginate
 「Yであるべき」のように具体的な変更を書いているものだけを `actionable` にする。
 `review-pr` スキルが投稿した指摘（`<!-- review-pr -->` 付き）は、人のアカウントから投稿されているので `bot` にはせず、
 重要度（Must / Should / Could）に関わらず提案が具体的なら `actionable` にする。
+ただし、`review-pr` のまとめコメントの「見つけた範囲外の問題」に載った項目は、PR の変更の範囲外なので `actionable` にせず、
+直さずに Step 8 の「見つけた範囲外の問題」に並べる。
 
 ## Step 5 — 調べて直す
 
@@ -133,8 +157,6 @@ gh api repos/<owner>/<repo>/issues/<number>/comments --paginate
 
 直せない場合（コードが移動した、設計変更レベルの要求、テストが直らない）は、止めて状況を報告し、そのコメントを飛ばすか判断を仰ぐ。
 コメントの求める直し方が PR の種類に合う広さを超える（ほかの機能の振る舞いまで変わる）ときも止めて、種類に合う直し方があれば並べて聞く。
-
-1つのコメントのために多くのファイルを変えたくなったら立ち止まる。それは別のPRに値する問題かもしれない。
 
 ## Step 6 — コミットする
 
@@ -223,6 +245,11 @@ PRが複数ある場合は、ここまで終えてから次のPRへ進む。最�
 
 ### push / 返信
 - 3コミットを origin/<branch> へ push、4件に返信
+
+## 見つけた範囲外の問題
+- <path:line — 何が問題か — 直す案。`review-pr` のまとめコメントの「見つけた範囲外の問題」と、直している中で気づいた関係のない問題。
+  同じ原因で、PR の種類に合う広さの外にあるため直さなかった箇所は「同じ原因:」を付ける。PR が複数なら先頭に PR の番号を書く。無ければこの節は書かない>
+<並べたときは、どれを直すか聞く1行>
 ```
 
-対応が必要なコメントが0件だった場合は、その旨を1行で伝えて終わる。
+対応が必要なコメントが0件だった場合は、その旨を1行で伝えて終わる（「見つけた範囲外の問題」があれば、それも並べる）。

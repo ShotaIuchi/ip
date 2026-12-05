@@ -27,9 +27,9 @@ def frontmatter(text: str) -> str:
 def code(text: str) -> list[str]:
     """Commands in fenced blocks and in inline code spans.
 
-    The "絶対に守ること" section is left out: it names the commands the skill rules out.
+    The "守ること" section is left out: it names the commands the skill rules out.
     """
-    text = re.sub(r"(?ms)^## 絶対に守ること\n.*?(?=^## )", "", text)
+    text = re.sub(r"(?ms)^## 守ること\n.*?(?=^## )", "", text)
     blocks = [line.strip() for block in re.findall(r"```[^\n]*\n(.*?)```", text, re.S) for line in block.splitlines()]
     spans = re.findall(r"`([^`\n]+)`", re.sub(r"```.*?```", "", text, flags=re.S))
     return blocks + spans

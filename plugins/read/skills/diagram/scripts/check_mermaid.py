@@ -362,7 +362,7 @@ def main() -> int:
                     help=f"readable node ceiling per diagram (default {DEFAULT_MAX_NODES})")
     ap.add_argument("--render", action="store_true",
                     help="also do a real render pass: uses mmdc if installed, else "
-                         "`npx -y @mermaid-js/mermaid-cli` (first npx run downloads a browser)")
+                         "`npx -y @mermaid-js/mermaid-cli@11` (first npx run downloads a browser)")
     ap.add_argument("--no-render", action="store_true", help=argparse.SUPPRESS)
     args = ap.parse_args()
 

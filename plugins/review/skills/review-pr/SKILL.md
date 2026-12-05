@@ -5,7 +5,7 @@ description: >
   同じPRに以前このスキルでレビューしていれば再レビューになり、前回の指摘が直ったかを確認して
   （直ったスレッドは解決済みにし）、前回以降に追加されたコミットだけを新たにレビューする。
   --approve を付けると、Should 以上の指摘が無ければ承認（Approve）まで進める。
-  「PRをレビューしてコメントして」「PRレビューを投稿」「再レビューして」「修正を確認して」
+  「PRをレビューしてコメントして」「PRレビューを投稿」「再レビューして」「PRの修正を確認して」
   「問題なければ承認して」等で起動する。チャットにレポートを出すだけなら review を使う。
 argument-hint: "[<PR番号 | PR URL>] [--approve]"
 ---
@@ -16,11 +16,11 @@ PR をレビューし、指摘を該当行へのコメントとして投稿す�
 `triage-pr`（PRのコメントを直して返信する）と対になっており、
 `review-pr` → `triage-pr` → `review-pr`（再レビュー）の往復で回せる。
 
-## 絶対に守ること
+## 守ること
 
-- **投稿・返信・スレッドの解決・承認の前に、必ず内容を見せてユーザーの確認を取る。** すべて外から見える操作である。
+- **投稿・返信・スレッドの解決・承認の前に、内容を見せてユーザーの確認を取る。** すべて外から見える操作である。
 - 承認は `--approve` が付いている時だけ。付いていなければ、指摘が無くても承認しない。
-- 変更されていない行の問題は指摘しない（差分だけがレビュー対象）。
+- 変更されていない行の問題は、行コメントの指摘にしない（差分だけがレビュー対象）。気づいたものは捨てずに、まとめコメントの「見つけた範囲外の問題」に載せる。
 
 ## 重要度ガイド
 
@@ -76,12 +76,14 @@ PR の変更の種類（設計・新規（影響なし）・新規（影響あ�
    `gh pr diff` の差分（再レビューでは前回のコミットからの差分）のレビューを任せる。GitHub Copilot CLI なら
    `task` ツールで agent_type `code-review` のサブエージェントに同じ差分を渡し、返った指摘に重要度を付け直す。
    重要度の読み替えは `review` スキルと同じ（code-review: important → Should、致命的なら Must ／ nit → Could ／
-   pre_existing → まとめコメントに参考として1行。review-agent: P0 → Must ／ P1 → Must か Should ／ P2 → Should ／ P3 → Could）。
+   pre_existing → まとめコメントの「見つけた範囲外の問題」に1行。review-agent: P0 → Must ／ P1 → Must か Should ／ P2 → Should ／ P3 → Could）。
    どれも使えなければ、正確性も自前で回す。
 2. サブエージェントを起動できる環境では観点ごとに並列に、できなければ1観点ずつ順にレビューする。
    各観点には差分（対象）と変更ファイル全体（参照用の文脈）を区別して渡し、`review` スキルの「直し方の広さ」（変更の種類を入れたもの）も渡して、
    `{severity, title, location(path:line), detail, recommendation}` の形で指摘を返させる。
+   変更されていない行で気づいた問題は、指摘とは別に `review` スキルと同じ `out_of_scope` で返させる。
 3. 指摘を統合する — 重要度順に並べ、同じ問題を複数観点が指摘していれば1件にまとめる。
+   pre_existing と `out_of_scope` は、同じものを1件にまとめて、まとめコメントの「見つけた範囲外の問題」に入れる（番号は振らない）。
 
 続けて Step 4 へ。
 
@@ -89,18 +91,40 @@ PR の変更の種類（設計・新規（影響なし）・新規（影響あ�
 
 ### 3-1. 前回の指摘が直ったか確認する
 
-前回のレビューで付けたスレッドを取得する（自分のコメントで始まり `<!-- review-pr -->` を含むスレッド）:
+前回のレビューで付けたスレッドを取得する（自分のコメントで始まり `<!-- review-pr -->` を含むスレッド）。
+1回で返るのはスレッド100件・1スレッドのコメント100件までなので、残りがあればページを送って全部取る（途中で止めると、前回の指摘や返信を黙って落とす）:
 
 ```bash
 gh api graphql -f owner=<owner> -f repo=<repo> -F num=<number> -f query='
-query($owner:String!,$repo:String!,$num:Int!){
+query($owner:String!,$repo:String!,$num:Int!,$cursor:String){
   repository(owner:$owner,name:$repo){
     pullRequest(number:$num){
-      reviewThreads(first:100){
+      reviewThreads(first:100,after:$cursor){
+        pageInfo{ hasNextPage endCursor }
         nodes{
           id isResolved isOutdated path line
-          comments(first:50){ nodes{ databaseId author{login} body url } }
+          comments(first:100){
+            pageInfo{ hasNextPage endCursor }
+            nodes{ databaseId author{login} body url }
+          }
         }
+      }
+    }
+  }
+}'
+```
+
+`reviewThreads.pageInfo.hasNextPage` が true なら、`-f cursor=<その endCursor>` を足して同じコマンドを実行し、false になるまで繰り返す。
+スレッドの `comments.pageInfo.hasNextPage` が true なら、そのスレッドの残りのコメントを、false になるまで次で取る:
+
+```bash
+gh api graphql -f id=<スレッドの id> -f cursor=<そのスレッドの comments.pageInfo.endCursor> -f query='
+query($id:ID!,$cursor:String){
+  node(id:$id){
+    ... on PullRequestReviewThread{
+      comments(first:100,after:$cursor){
+        pageInfo{ hasNextPage endCursor }
+        nodes{ databaseId author{login} body url }
       }
     }
   }
@@ -209,7 +233,11 @@ gh api repos/<owner>/<repo>/pulls/<number>/reviews -X POST --input <file.json>
 
 <行に紐づかない指摘があればここに>
 
-<Good があれば1〜3行>
+<Good があれば、続けてほしい点を短く>
+
+## 見つけた範囲外の問題
+- <path:line — 何が問題か — 直す案。`code-review` の pre_existing と、観点が変更されていない行で気づいた問題。番号は振らない。無ければこの節は書かない>
+<並べたときは、どれを直すか聞く1行>
 ```
 
 ### 前回の指摘への返信とスレッドの解決（再レビューの場合）
