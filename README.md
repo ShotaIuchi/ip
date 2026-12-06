@@ -194,6 +194,7 @@ python3 -m unittest discover -s tests -v
 `disk:clean` は、frontmatter と長さ、参照ファイル、worktree の確かめ方が git の断らずに消すもの（無視されたファイル・skip-worktree・submodule）と失敗・マージやリベースの途中の状態・中で動いているプロセスを調べること、測るときにエラー出力を捨てないこと、Docker のビルド中の判定が常駐のプロセスに一致しないこと、`.venv` が「安全」でないこと、止まっているコンテナだけが使うイメージも数えること、使用中の照合（開いているプロセスの一覧）がパス全体で一致すること、コマンドがユーザーの別名と関数を避けること（`command`・`builtin cd`・`sh` に渡す）、`brew cleanup` に `HOMEBREW_NO_AUTOREMOVE=1` が付くこと、使わないコマンド（`sudo`、`docker system prune` など）がコードに無いことを確かめます。
 `tracker` は構造だけを確かめます（frontmatter と長さ、参照ファイルの動詞の見出し、運用ファイルの書き方の見出しと取り込み元の表、
 取り込み元の種類ごとの節と版の印の種類、ビューとフォーマットの書き方の項目・既定のビューと組み込みのフォーマット・参照ファイルの `## ライブ`、ページのテンプレートの印と `render.js`・`runtime.js` の安全の決まり、`dev:decompose` にツールごとの操作が無いこと、実在の値や認証情報を書かせる指示が無いこと）。
+`rules` のフック（`hooks/inject.py`）は、一時ディレクトリを状態の置き場にしてイベントごとに実際に動かし、SessionStart と SubagentStart にルールが入り SubagentStart にだけサブエージェント向けの1行が入ること、範囲外の問題も探すモードが切れている間は UserPromptSubmit に何も足さないこと、入れるとメインのエージェントには最初のメッセージで1回（SessionStart でもう一度）、サブエージェントには起動のたびに届くことを確かめます。
 
 ## プラグインの追加
 
