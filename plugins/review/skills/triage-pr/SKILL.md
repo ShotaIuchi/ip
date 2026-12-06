@@ -17,7 +17,7 @@ PR のレビューコメントを集め、対応が必要なものを直し、�
 
 ## 守ること
 
-- **push とコメントへの返信の前に、ユーザーの確認を取る。** どちらも外から見える操作である。
+- push とコメントへの返信の前に、ユーザーの確認を取る。どちらも外から見える操作である。
 - force push、自動 rebase はしない。
 - 質問・議論・承認のコメントには返信しない（直したコメントにだけ返信する）。
 - 作業が終わったら（途中で止まった場合も）、元のブランチに戻る。
@@ -35,12 +35,14 @@ PR のレビューコメントを集め、対応が必要なものを直し、�
 「リポジトリ全体」→ `--repo`、「ドラフトも」→ `--include-drafts`。解釈したスコープは最初に1行で表示する
 （例: `スコープ: repo, authors=[alice], ドラフト除外`）。解釈が本当に曖昧なときだけ確認する。
 
-repo モードのPR一覧:
+repo モードのPR一覧。`gh pr list` は `--limit` の件数で黙って止まるので、REST API のページを最後までたどって全部取る:
 
 ```bash
-gh pr list --state open --json number,headRefName,baseRefName,url,isDraft,author,title --limit 100
+gh api repos/<owner>/<repo>/pulls --paginate -X GET -f state=open -F per_page=100 \
+  --jq '.[] | {number, headRefName: .head.ref, baseRefName: .base.ref, url: .html_url, isDraft: .draft, author: .user.login, title}'
 ```
 
+1行に PR 1件の JSON が出る（`author` は作者の login）。
 `--include-drafts` が無ければドラフトを除外し、`--author` があれば作者で絞る。対象が0件なら、そう伝えて終わる。
 
 **開始前のチェック:** 未コミットの変更がある場合は始めない。stash するかコミットするようユーザーに頼む
@@ -50,7 +52,7 @@ gh pr list --state open --json number,headRefName,baseRefName,url,isDraft,author
 ORIGINAL_BRANCH=$(git branch --show-current)
 ```
 
-PRが複数ある場合は **1件ずつ順番に** 処理する（並列にするとワーキングツリーが壊れる）。各PRについて
+PRが複数ある場合は1件ずつ順番に処理する（並列にするとワーキングツリーが壊れる）。各PRについて
 `gh pr checkout <number>` してから Step 2〜7 を行う。チェックアウトに失敗したら止めて報告する。
 
 ## Step 2 — コメントを全種類集める
@@ -109,9 +111,9 @@ gh api repos/<owner>/<repo>/pulls/<number>/reviews --paginate
 gh api repos/<owner>/<repo>/issues/<number>/comments --paginate
 ```
 
-スレッドは、返信まで含めて **スレッド全体を1単位** として扱う。最新のコメントが現在の要望を表していることが多い。
+スレッドは、返信まで含めてスレッド全体を1単位として扱う。最新のコメントが現在の要望を表していることが多い。
 
-**PR の変更の種類を決める。** 直す広さは、PR の変更の種類（設計・新規（影響なし）・新規（影響あり）・不具合修正・リファクタ）に合わせる。
+PR の変更の種類を決める。直す広さは、PR の変更の種類（設計・新規（影響なし）・新規（影響あり）・不具合修正・リファクタ）に合わせる。
 `review` スキルの Step 1 の「変更の種類を決める」と同じ決め方で、PR のタイトル・本文・リンクされた Issue から決める。
 
 ## Step 3 — 対応済みのものを飛ばす
@@ -138,8 +140,9 @@ gh api repos/<owner>/<repo>/issues/<number>/comments --paginate
 「Yであるべき」のように具体的な変更を書いているものだけを `actionable` にする。
 `review-pr` スキルが投稿した指摘（`<!-- review-pr -->` 付き）は、人のアカウントから投稿されているので `bot` にはせず、
 重要度（Must / Should / Could）に関わらず提案が具体的なら `actionable` にする。
-ただし、`review-pr` のまとめコメントの「見つけた範囲外の問題」に載った項目は、PR の変更の範囲外なので `actionable` にせず、
-直さずに Step 8 の「見つけた範囲外の問題」に並べる。
+ただし、`review-pr` のまとめコメントの「見つけた範囲外の問題」に載った項目は、`review-pr` が指摘にしなかったもの
+（PR の変更の範囲外か、再レビューで前回のレビュー以降のコミットの外にあるもの）なので `actionable` にせず、
+直さずに Step 8 の「見つけた範囲外の問題」に並べる。「前回のレビュー以降のコミットの外:」が付いていれば、その印も残す。
 
 ## Step 5 — 調べて直す
 
@@ -160,7 +163,7 @@ gh api repos/<owner>/<repo>/issues/<number>/comments --paginate
 
 ## Step 6 — コミットする
 
-**`commit` スキル（git-kit）が使える場合はそれを呼ぶ。** 開始前のチェックで未コミットの変更が無いことを確認しているので、
+`commit` スキル（git-kit）が使える場合はそれを呼ぶ。開始前のチェックで未コミットの変更が無いことを確認しているので、
 この時点の変更は全てこのスキルの修正である。そのため `commit` スキルの「未ステージを含めるか」は聞かずに「含める」で進め、
 分割案の承認だけを取る。`commit` スキルはファイルより細かく分けないので、同じファイルを直した複数のコメントは
 同じコミットになってよい（返信は同じ sha を指す）。
@@ -176,7 +179,7 @@ git log --format='%h %s' <開始時のHEAD>..HEAD -- <そのコメントで変�
 
 ## Step 7 — push して返信する（確認を取ってから）
 
-push と返信の内容をまとめて見せ、**1回確認を取る**:
+push と返信の内容をまとめて見せ、1回確認を取る:
 
 ```
 PR #123 に次を行います:
