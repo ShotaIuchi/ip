@@ -117,7 +117,7 @@ class ReviewCommandTest(unittest.TestCase):
         self.assertNotIn("'", json.dumps(SANDBOX_SETTINGS))  # fits inside the single quotes as is
 
     def test_commands_are_used_as_written(self):
-        self.assertIn("`<…>` の部分だけを置き換えて、**そのまま** 使う", REVIEW)
+        self.assertIn("`<…>` の部分だけを置き換えて、そのまま使う", REVIEW)
 
 
 class LeftoverTest(unittest.TestCase):

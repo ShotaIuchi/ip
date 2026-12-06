@@ -148,7 +148,7 @@ Codex のサンドボックスでツール（docker、xcrun など）が動か�
 ## worktree の確かめ方
 
 `git worktree remove` は、`--force` が無ければ、未コミットの変更・未追跡のファイル・submodule がある worktree を断る。
-しかし次のものは断らずに消すので、消す前に必ず調べる: git が無視しているファイル（`.env`、ローカルの DB など）、
+しかし次のものは断らずに消すので、消す前に調べる: git が無視しているファイル（`.env`、ローカルの DB など）、
 skip-worktree・assume-unchanged が付いたファイルの変更（`git status` に出ない）、HEAD が切り離されているときのコミット。
 `--force` で消すと、submodule のローカルのコミット・ブランチ・stash も消える（初期化をやめた submodule の分も）。
 

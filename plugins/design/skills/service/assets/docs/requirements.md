@@ -1,6 +1,6 @@
 # <サービス名> 要求仕様
 
-この文書には、サービスが**何をするか**（機能と決まり）を書く。**どう作るか**は design.md、**なぜ作るか**は concept.md、**どの Phase で出すか**は roadmap.md に書く。言葉は glossary.md の定義に従う。
+この文書には、サービスが何をするか（機能と決まり）を書く。どう作るかは design.md、なぜ作るかは concept.md、どの Phase で出すかは roadmap.md に書く。言葉は glossary.md の定義に従う。
 
 ---
 

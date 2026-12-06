@@ -2,7 +2,7 @@
 
 > <サービスを1文で>
 
-この文書には、サービスが**何を、誰に、なぜ**提供するかと、どの順番で広げるかを書く。Phase ごとに出す機能の一覧は roadmap.md、機能の決まりは requirements.md、作り方は design.md に書く。言葉は glossary.md の定義に従う。
+この文書には、サービスが何を、誰に、なぜ提供するかと、どの順番で広げるかを書く。Phase ごとに出す機能の一覧は roadmap.md、機能の決まりは requirements.md、作り方は design.md に書く。言葉は glossary.md の定義に従う。
 
 ---
 
