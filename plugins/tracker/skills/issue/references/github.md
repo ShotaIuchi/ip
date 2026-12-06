@@ -13,7 +13,7 @@ GitHub（github.com と GitHub Enterprise）の Issue を `gh` で操作する�
   GraphQL の操作には Issue の番号ではなく ID が要る（`gh issue view <N> --repo '<host>/<owner>/<repo>' --json id`）。
 - **状態**: Issue は open / closed だけである。それ以外の状態は、運用ファイルで決めたラベル（または Projects のフィールド）で表す。
 - **断られたことの見分け方**: 古い GitHub Enterprise などで機能が無いと、GraphQL が `Field '<名前>' doesn't exist on type ...` を返す。
-  その機能は**できない**。
+  その機能はできない。
 
 ## 探す
 
@@ -96,7 +96,8 @@ mutation($issue:ID!,$blocking:ID!){ addBlockedBy(input:{issueId:$issue, blocking
 
 読み取りだけで集める（`setup` が使う）。
 
-- ラベル: `gh label list --repo '<host>/<owner>/<repo>' --limit 200 --json name,description,color`
+- ラベル: `gh label list --repo '<host>/<owner>/<repo>' --limit 200 --json name,description,color`。
+  返った件数が `--limit` と同じなら、`--limit` を上げて取り直す（全部のラベルを集めるため）
 - Issue テンプレート: `.github/ISSUE_TEMPLATE/`・`.github/ISSUE_TEMPLATE.md` など GitHub が読む場所を `gh api 'repos/<owner>/<repo>/contents/<パス>' --hostname '<host>'` で読む
 - 直近の Issue の使われ方: `gh issue list --repo '<host>/<owner>/<repo>' --state all --limit 50 --json number,title,labels,state,stateReason,body`
   （状態らしいラベル・種類らしいラベル・タイトルの付け方・本文の見出し）
