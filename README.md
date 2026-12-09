@@ -15,7 +15,7 @@ Claude Code と Codex 向けの個人用プラグインマーケットプレイ�
 | [disk](plugins/disk) | 0.1.1 | `clean` | ディスク容量を何が食っているかを調べ（Docker・git の worktree・依存とビルドの出力・パッケージマネージャ・Xcode・Android・アプリのキャッシュ・ゴミ箱に加え、ホームを掘って大きいものの正体を探す）、大きい順に「安全・注意・危険」の3段階で一覧にする。消すのは、選ばれて、消すコマンドを見て同意したものだけ。各ツールのコマンドを優先し、「危険」と掘って見つけたものは1件ずつ中身と根拠を見せてから消す。worktree は、git が断らずに消すもの（無視されたファイル・skip-worktree の変更・submodule のコミット）も調べる |
 | [git-kit](plugins/git-kit) | 0.4.0 | `commit` | 変更を意味ごとのコミットに分け、分け方を確認してからコミットする |
 | | | `merge` | 今いるブランチに別のブランチ（引数なしなら既定のブランチ）を取り込む。git がコンフリクトにしない論理的なぶつかり（引数・名前の変更と新しい呼び出し、マイグレーションの番号、依存とロックファイル など）をマージの前後で探し、試しのマージでチェックを回して、マージで生まれた問題を直してから、確認を取って確定する。「壊れないか確かめて」のような確かめるだけの頼みなら、リポジトリの外の一時的な worktree で試して報告だけし、手元は変えない。push はしない |
-| [quick](plugins/quick) | 0.2.0 | `hs` | 軽い依頼（`/hs push して` など）を、その1回だけ最新の Sonnet・medium エフォートで処理する。会話の流れはそのまま見え、次のターンから元のモデルに戻る。自分で打ったときだけ動く（AI からは呼ばない。Codex でも `agents/openai.yaml` で止める）。Codex でモデルとエフォートの指定が効くかは確かめていない |
+| [quick](plugins/quick) | 0.2.0 | `hs` | 軽い依頼（`/hs push して` など）を、その1回だけ最新の Sonnet・medium エフォートで処理する。会話の流れはそのまま見え、次のターンから元のモデルに戻る。自分で打ったときだけ動く（AI からは呼ばない。Codex でも `agents/openai.yaml` で止める）。Codex・Copilot CLI でモデルとエフォートの指定が効くかは確かめていない |
 | | | `hhs` | ごく軽い依頼を、その1回だけ最新の Haiku・low エフォートで処理する。ほかは `hs` と同じ |
 | [read](plugins/read) | 0.2.0 | `diagram` | 1ページの設計資料（Mermaid の図4枚と、どこを見るかの表） |
 | | | `outline` | 流れだけを読むための骨組みビュー（シグネチャ・制御フロー・副作用だけを残す） |
@@ -206,6 +206,7 @@ claude.ai の定期実行（Cloud scheduled tasks）で動かすとき:
 /plugin install dev@ip
 /plugin install disk@ip
 /plugin install git-kit@ip
+/plugin install quick@ip
 /plugin install read@ip
 /plugin install review@ip
 /plugin install rules@ip
@@ -221,6 +222,7 @@ codex plugin add design@ip
 codex plugin add dev@ip
 codex plugin add disk@ip
 codex plugin add git-kit@ip
+codex plugin add quick@ip
 codex plugin add read@ip
 codex plugin add review@ip
 codex plugin add rules@ip   # 入れた後、一度 /hooks を実行してフックを信頼する
@@ -238,6 +240,7 @@ copilot plugin install design@ip
 copilot plugin install dev@ip
 copilot plugin install disk@ip
 copilot plugin install git-kit@ip
+copilot plugin install quick@ip
 copilot plugin install read@ip
 copilot plugin install review@ip
 copilot plugin install rules@ip
@@ -260,6 +263,7 @@ claude plugin update design@ip
 claude plugin update dev@ip
 claude plugin update disk@ip
 claude plugin update git-kit@ip
+claude plugin update quick@ip
 claude plugin update read@ip
 claude plugin update review@ip
 claude plugin update rules@ip
