@@ -5,7 +5,9 @@ that the commands that start another AI carry the agreed permission options, `IP
 15-minute limit and the exit-code record,
 and that nothing from the dropped `peer.py` / `--implementer` design is left in the repository.
 They also confirm that Claude Code's `code-review` gets commit ranges for `branch` and `since <ref>`, never a branch name
-(a detached HEAD has none), and that the range for `since <ref>` reaches the same commits as `git diff <ref>`.
+(a detached HEAD has none), that the range for `since <ref>` reaches the same commits as `git diff <ref>`, that an empty
+target hands over the diff Step 1 chose, and that only findings on this skill's own diff are taken from a standard reviewer
+(what it is handed can be wider: `code-review` with no target also reads the commits ahead of the upstream).
 """
 
 from __future__ import annotations
@@ -131,9 +133,34 @@ class CodeReviewTargetTest(unittest.TestCase):
     """What review hands Claude Code's `code-review` (docs: code.claude.com/docs/en/code-review-local.md — a target is a pull
     request number, a branch name, a file path or a Git revision range)."""
 
-    def rows(self) -> dict[str, str]:
-        standard = REVIEW.split("**Claude Code: `code-review` スキル**", 1)[1].split("\n\n", 2)[1]
-        return {cells[0]: cells[1] for cells in (row.strip("| ").split(" | ") for row in standard.splitlines()[2:])}
+    def rows(self, heading: str = "**Claude Code: `code-review` スキル**") -> dict[str, str]:
+        """The first `| このスキルの対象 |` table after `heading`: this skill's target -> what the standard reviewer gets."""
+        table = next(block for block in REVIEW.split(heading, 1)[1].split("\n\n") if block.startswith("| このスキルの対象 |"))
+        return {cells[0]: cells[1] for cells in (row.strip("| ").split(" | ") for row in table.splitlines()[2:])}
+
+    def standard(self) -> str:
+        return REVIEW.split("#### 正確性: 標準レビュー機能に任せる（使える場合）", 1)[1].split("\n#### ", 1)[0]
+
+    def test_only_findings_on_this_diff_are_taken(self):
+        lead = self.standard().split("**Claude Code: `code-review` スキル**", 1)[0]
+        rule = next(paragraph for paragraph in lead.split("\n\n") if paragraph.startswith("任せた先が返した指摘のうち採用するのは"))
+        for word in ("このスキルの対象の差分（「レビュー対象の特定」の表で取ったもの。Step 1 で外したパスは入らない）で変わった行にかかるものだけ",
+                     "何も指定しないと、上流より先にあるこのブランチのコミットと未コミットの変更をまとめて見る",
+                     "pre_existing）は、この絞り込みをせず"):
+            with self.subTest(word=word):
+                self.assertIn(word, rule)
+        # defined once: the rows and Step 1 point at it instead of holding their own narrowing
+        self.assertEqual(REVIEW.count("変わった行にかかる"), 1)
+        self.assertNotIn("現在の差分", REVIEW)
+        self.assertIn("外したパスへの指摘は「正確性: 標準レビュー機能に任せる」の採用の決まりで外れる", REVIEW)
+
+    def test_empty_target_hands_over_the_chosen_diff(self):
+        claude = self.rows()
+        self.assertIn("ブランチの差分なら、コミットの範囲 `<ベースブランチ>...HEAD`", claude["空"])
+        codex = self.rows("**Codex: `review-agent` システムスキル**")
+        self.assertIn("ブランチの差分なら、ベースブランチ `<ベースブランチ>` との差分", codex["空"])
+        # base-branch mode reviews the current HEAD, so another HEAD goes as its own diff
+        self.assertIn("違えば `git diff '<BASE>..<HEAD>'` の差分（独自のレビュー指示として渡す）", codex["`branch BASE..HEAD`"])
 
     def test_ranges_not_branch_names(self):
         rows = self.rows()
