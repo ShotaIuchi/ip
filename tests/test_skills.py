@@ -9,9 +9,11 @@ and that nothing from the dropped `peer.py` / `--implementer` design is left in 
 from __future__ import annotations
 
 import json
+import os
 import re
 import shlex
 import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -120,14 +122,35 @@ class ReviewCommandTest(unittest.TestCase):
         self.assertIn("`<…>` の部分だけを置き換えて、そのまま使う", REVIEW)
 
 
+def repository_files() -> list[str]:
+    """The repository's files, relative to ROOT.
+
+    In a git checkout of ROOT: the tracked and the untracked files, without the ignored ones, listed by a git that reads
+    none of the person's or the system's git settings and no GIT_* variable (a global excludes file there would hide
+    files from the check). Without git metadata for ROOT (an unpacked archive, or no git installed): every file under
+    ROOT except `.git` and `__pycache__`, since an archive holds only the repository's own files.
+    """
+    with tempfile.TemporaryDirectory() as home:
+        env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+        env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1", HOME=home, XDG_CONFIG_HOME=home)
+        try:
+            top = subprocess.run(["git", "rev-parse", "--show-toplevel"], cwd=ROOT, env=env, capture_output=True, text=True)
+        except FileNotFoundError:
+            top = None
+        if top is not None and top.returncode == 0 and Path(top.stdout.strip()).resolve() == ROOT:
+            listed = subprocess.run(
+                ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+                cwd=ROOT, env=env, capture_output=True, text=True, check=True,
+            ).stdout.split("\0")
+            return [name for name in listed if name]
+    return sorted(path.relative_to(ROOT).as_posix() for path in ROOT.rglob("*")
+                  if path.is_file() and not {".git", "__pycache__"} & set(path.relative_to(ROOT).parts))
+
+
 class LeftoverTest(unittest.TestCase):
     def test_no_peer_script_or_implementer_remains(self):  # AC-9
-        tracked = subprocess.run(
-            ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
-            cwd=ROOT, capture_output=True, text=True, check=True,
-        ).stdout.split("\0")
         this_file = Path(__file__).resolve().relative_to(ROOT).as_posix()
-        for name in tracked:
+        for name in repository_files():
             path = ROOT / name
             if not name or name == this_file or name.startswith("docs/specs/") or not path.is_file():
                 continue
