@@ -4,6 +4,8 @@ SKILL.md files are instructions for an AI, so these tests cannot run the skills.
 that the commands that start another AI carry the agreed permission options, `IP_PEER=1`, the
 15-minute limit and the exit-code record,
 and that nothing from the dropped `peer.py` / `--implementer` design is left in the repository.
+They also confirm that Claude Code's `code-review` gets commit ranges for `branch` and `since <ref>`, never a branch name
+(a detached HEAD has none), and that the range for `since <ref>` reaches the same commits as `git diff <ref>`.
 """
 
 from __future__ import annotations
@@ -123,6 +125,51 @@ class ReviewCommandTest(unittest.TestCase):
 
     def test_commands_are_used_as_written(self):
         self.assertIn("`<…>` の部分だけを置き換えて、そのまま使う", REVIEW)
+
+
+class CodeReviewTargetTest(unittest.TestCase):
+    """What review hands Claude Code's `code-review` (docs: code.claude.com/docs/en/code-review-local.md — a target is a pull
+    request number, a branch name, a file path or a Git revision range)."""
+
+    def rows(self) -> dict[str, str]:
+        standard = REVIEW.split("**Claude Code: `code-review` スキル**", 1)[1].split("\n\n", 2)[1]
+        return {cells[0]: cells[1] for cells in (row.strip("| ").split(" | ") for row in standard.splitlines()[2:])}
+
+    def test_ranges_not_branch_names(self):
+        rows = self.rows()
+        self.assertIn("`<BASE>..<HEAD>`", rows["`branch BASE..HEAD`"])
+        self.assertIn("`<ref の sha>..HEAD`（sha は `git rev-parse --verify '<ref>^{commit}'` の出力）", rows["`since <ref>`"])
+        for target, given in rows.items():
+            with self.subTest(target=target):
+                self.assertNotIn("そのブランチ", given, "a detached HEAD has no branch to name")
+        self.assertIn("渡せる対象（指定なし・PR・ブランチ・パス・コミットの範囲）", REVIEW)
+
+    def test_since_range_on_a_detached_head(self):
+        """The two commands of the `since <ref>` row, run on a detached HEAD: the sha resolves, and the range's diff plus the
+        uncommitted changes is `git diff <ref>`."""
+        with tempfile.TemporaryDirectory() as home, tempfile.TemporaryDirectory() as repo:
+            env = isolated_git_env(home)
+
+            def git(*args: str) -> str:
+                return subprocess.run(["git", "-C", repo, *args], env=env, capture_output=True, text=True, check=True).stdout
+
+            git("init", "-q", "-b", "main")
+            Path(repo, "a.txt").write_text("1\n", encoding="utf-8")
+            git("add", "a.txt")
+            git("commit", "-q", "-m", "base")
+            git("tag", "base")
+            Path(repo, "a.txt").write_text("1\n2\n", encoding="utf-8")
+            git("commit", "-q", "-am", "work")
+            git("switch", "-q", "--detach", "HEAD")
+            Path(repo, "a.txt").write_text("1\n2\n3\n", encoding="utf-8")
+            self.assertEqual(git("branch", "--show-current"), "")
+            sha = git("rev-parse", "--verify", "base^{commit}").strip()
+            self.assertNotEqual(sha, git("rev-parse", "HEAD").strip())
+            committed = git("diff", f"{sha}..HEAD")
+            self.assertIn("+2", committed)
+            self.assertNotIn("+3", committed)
+            self.assertIn("+3", git("diff"))
+            self.assertEqual(git("diff", "base"), git("diff", sha))
 
 
 def repository_files() -> list[str]:

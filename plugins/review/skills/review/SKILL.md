@@ -347,7 +347,7 @@ argument-hint: "<ファイルパス | staged | diff | branch BASE..HEAD | since 
 `git -C '<リポジトリ>' rev-parse --show-toplevel` の出力が、今いるディレクトリの `git rev-parse --show-toplevel` の出力と違うとき（呼び出し元が別の作業場所を伝えた など。
 今いるディレクトリで失敗したときも違うとみなす。パスを文字のまま比べると、シンボリックリンクや下のディレクトリで同じ場所でも違って見えるので、どちらも git に出させる）は、
 PR が対象のときと Copilot の `code-review`（差分とリポジトリのパスを渡す）を除いて、標準レビュー機能に任せず、正確性も自前の観点として回し、レポートにその旨を書く。
-Claude Code の `code-review` は対象の差分と文脈を今いるディレクトリの git とファイルから集め、渡せる対象（指定なし・PR・ブランチ・パス）にリポジトリの場所が無いので、
+Claude Code の `code-review` は対象の差分と文脈を今いるディレクトリの git とファイルから集め、渡せる対象（指定なし・PR・ブランチ・パス・コミットの範囲）にリポジトリの場所が無いので、
 任せると今いるディレクトリの別の変更をレビューしてしまうためである。Codex の `review-agent` も、別の場所の差分を渡す形を確かめていないので同じに扱う。
 
 **Claude Code: `code-review` スキル**
@@ -355,8 +355,8 @@ Claude Code の `code-review` は対象の差分と文脈を今いるディレ�
 | このスキルの対象 | `code-review` に渡す対象 |
 |---|---|
 | `staged` / `diff` / 空 | 指定なし（現在の差分） |
-| `branch BASE..HEAD` | そのブランチ |
-| `since <ref>` | `<ref>` が今の HEAD と同じコミット（`git rev-parse <ref>` と `git rev-parse HEAD` が一致）なら指定なし（現在の差分）。違えば、そのブランチと、未コミットの変更があれば指定なしの2回。どちらも `git diff <ref>` で変わった行にかかる指摘だけを採用する |
+| `branch BASE..HEAD` | コミットの範囲 `<BASE>..<HEAD>`（受け取ったまま。ブランチの名前だけを渡すと、detached HEAD では名前が無く、どこと比べるかも `code-review` 任せになる） |
+| `since <ref>` | `<ref>` が今の HEAD と同じコミット（`git rev-parse <ref>` と `git rev-parse HEAD` が一致）なら指定なし（現在の差分）。違えば、コミットの範囲 `<ref の sha>..HEAD`（sha は `git rev-parse --verify '<ref>^{commit}'` の出力）と、未コミットの変更があれば指定なしの2回。どちらも `git diff <ref>` で変わった行にかかる指摘だけを採用する |
 | `pr 123` | PR の URL（番号だけだと、作業ディレクトリが対象のリポジトリでない時に失敗する） |
 | ファイルパス | そのパス |
 
