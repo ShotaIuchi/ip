@@ -294,6 +294,8 @@ plugins/<plugin>/
   .codex-plugin/plugin.json         # Codex 用のマニフェスト
   skills/<skill>/SKILL.md
 tests/                              # リポジトリのテスト（標準ライブラリの unittest だけで動く）
+.claude/settings.json               # このリポジトリで Claude Code を使うときの設定（テストを走らせる Stop フック）
+.claude/hooks/stop_tests.py         # その Stop フック
 ```
 
 ## テスト
@@ -301,6 +303,11 @@ tests/                              # リポジトリのテスト（標準ライ
 ```
 python3 -m unittest discover -s tests -v
 ```
+
+このリポジトリを Claude Code で開くと、プロジェクトの設定（`.claude/settings.json`）の Stop フックが、Claude がターンを終える前にテストを走らせます。
+走らせるのは、作業ツリー（git が数えるファイルの中身。無視されたファイルは除く）が前回から変わったときだけです。
+失敗したら、失敗したテストの名前と出力の終わりを渡して、Claude に作業を続けさせます。同じ状態の失敗を渡すのは1回だけで、何も変えずにもう一度終えようとしたら、失敗したままだとユーザーに知らせて終えさせます。
+前回の印と結果は、そのチェックアウトの git のディレクトリ（`git rev-parse --git-path claude-stop-tests.json`）に置きます。
 
 リポジトリの整合性（マニフェストの JSON、2つのマニフェストと上の表のバージョン）と、
 `review:review` の SKILL.md にある別の AI のコマンドに、決めた権限のオプションと `IP_PEER=1` が入っていること、
@@ -319,6 +326,7 @@ git・jq・bash が無い環境では、無いものの名前を付けてスキ�
 AI から呼ばないスキル（`disable-model-invocation: true`）がすべて Codex 向けの `agents/openai.yaml`（`policy.allow_implicit_invocation: false`）を持つことを確かめます。
 `tracker` の対話の GitHub の参照ファイル（`github.md`）が `gh` のままで、無人の道の `github-rest.md` がリポジトリのパスの REST だけで書かれ（`search/`・`user`・GraphQL が無い）、ログイン名を頼みから受け取り、一覧のページを件数で送ること（jq を走らせて確かめます）、
 無人の決まり（`unattended.md`。無人で許す操作の一覧と、`auto:task` がその外を頼まないこと）、`review:loop` の `--unattended`（修正係の質問でも止まる）と、呼び出し元の作業場所で動くことも確かめます。
+Stop フック（`.claude/hooks/stop_tests.py`）は、小さなテストを1つだけ持つ一時的なリポジトリで実際に動かし、作業ツリーが変わったときだけテストを走らせること、失敗したら exit 2 で失敗したテストの名前を返し、同じ状態ではもう止めずにユーザーへ知らせること、このリポジトリのチェックアウトでない場所では何もしないことを確かめます。
 `rules` のフック（`hooks/inject.py`）は、一時ディレクトリを状態の置き場にしてイベントごとに実際に動かし、SessionStart と SubagentStart にルールが入り SubagentStart にだけサブエージェント向けの1行が入ること、範囲外の問題も探すモードが切れている間は UserPromptSubmit に何も足さないこと、入れるとメインのエージェントには最初のメッセージで1回（SessionStart でもう一度）、サブエージェントには起動のたびに届くことを確かめます。
 
 ## プラグインの追加

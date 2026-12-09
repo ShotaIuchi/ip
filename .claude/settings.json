@@ -1,0 +1,16 @@
+{
+  "hooks": {
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/stop_tests.py\"",
+            "timeout": 300,
+            "statusMessage": "テストを走らせています（作業ツリーが前回から変わったときだけ）"
+          }
+        ]
+      }
+    ]
+  }
+}
