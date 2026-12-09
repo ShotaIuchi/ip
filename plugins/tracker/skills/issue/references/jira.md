@@ -21,6 +21,7 @@ Jira の課題を Atlassian MCP のツールで操作する。ここにはツー
 
 `searchJiraIssuesUsingJql`（`jql`、`maxResults`）。運用ファイルのプロジェクトに絞る（`project = <KEY>`）。
 例: 自分の担当は `assignee = currentUser() AND statusCategory != Done`（運用ファイルの状態の流れがあれば、その終わりの状態で絞る）、今のスプリントは `sprint in openSprints()`、言葉は `text ~ "<言葉>"`。
+`!=` は値の無い項目に当たらない（`labels != <ラベル>` はラベルが1つも無い課題を落とす）。「<ラベル> が無いもの」は `(labels IS EMPTY OR labels != <ラベル>)` と書く。
 1回で返るのは `maxResults`（既定50・上限100）件までである。全部を取るときは、応答にある次のページの印を次の呼び出しに渡し、`isLast` が真になるまで続きを取る（印の引数の名前はツールの定義で確かめる）。
 一覧の項目を決めて取るときは `view: "full"` と `fields`（`summary`、`status`、`assignee`、`issuetype`、`labels`、`updated`）を渡す。
 共通の項目（`tracker:view`）: キー ← `key`、タイトル ← `summary`、状態 ← `status`、担当 ← `assignee`、種類 ← `issuetype`、ラベル ← `labels`、更新日 ← `updated`、URL ← `key`（`https://<site>.atlassian.net/browse/<キー>`）。
@@ -29,7 +30,16 @@ Jira の課題を Atlassian MCP のツールで操作する。ここにはツー
 
 `getJiraIssue`（`issueIdOrKey`、`view: "evidence"`）。子課題（`subtasks`）と課題のリンクも返る。
 エピックの下の課題は `subtasks` に入らないので、`searchJiraIssuesUsingJql` の `parent = <KEY>` で取る。
-コメントは `listJiraIssueComments`。編集の準備には `includeEditableFields: true` で、編集できる項目と選べる値を取る。
+コメントは `listJiraIssueComments`。1回で返るのは1ページ分である。最後のページまで取るのは頼みにあるときだけで、`startAt` を返った件数だけ進めて、`isLast` が真になるまで取る（`view: "full"` は1ページ20件まで）。
+編集の準備には `includeEditableFields: true` で、編集できる項目と選べる値を取る。
+書き手: 頼みにあるときだけ、本文の書き手（作った人 `creator`、報告者 `reporter`）と、コメントごとの書き手（`author`）と書き換えた人（`updateAuthor`）の `accountId` と `accountType`（`atlassian`・`app`・`customer`）、
+コメントを書いた・最後に編集した時刻（`created`・`updated`）も返す（`github-rest.md` の `author_type`・`user_type` と同じく、呼び出し元が書き手で分けるため。報告者は作った人が別の人に設定できる）。
+`view` の形に無ければ `view: "full"` で取り直す。プロジェクトの種類（`project` の `projectTypeKey`。`service_desk` なら Jira Service Management）も返す（呼び出し元が、顧客に見えるかでコメントの書き方を変えるため）。
+ラベルを付けた・外した記録と、説明を書き換えた人・タイトル（`summary`）を変えた人は、頼みにそれがあるときだけ取る（ふだんの「見る」と `tracker:view` で呼び出しを増やさないため）。
+`executeRead` の `listJiraIssueChangelogs`（`issueIdOrKey`、`startAt`。古い順）を `startAt` を進めて `total` に届くまで取り、`field` が `labels` の項目と、`description`・`summary` の項目（説明を書き換えた人・タイトルを変えた人）を見る。
+`fromString`・`toString` はその時点のラベルの全体なので、2つを比べて付けた・外したラベルを出し、誰が・いつ（その記録の `author` の `accountId`・`accountType` と `created`）と一緒に返す（`github-rest.md` の「見る」の3行目と同じ）。
+担当にできる人かも、頼みにあるときだけ、書き手ごとに `executeRead` の `listJiraIssueAssignableUsers` を `issueKey` と `query`（その書き手の表示名かメール）で呼び、返った中にその書き手の `accountId` があるかで決める
+（全員の一覧は、`startAt`・`maxResults` が無く途中で切れうるので取らない。入力の名前は `discover` で確かめたもので、返る形は実際の呼び出しでは確かめていない）。
 共通の項目（`tracker:view`）: `view: "evidence"` で `key`・`summary`・`status`・`assignee`・`issuetype`・`labels`・`updated` も返る。当て方は「探す」と同じ。
 
 ## 作る
@@ -58,6 +68,9 @@ Jira の課題を Atlassian MCP のツールで操作する。ここにはツー
 ## コメント
 
 `addOrEditJiraIssueComment`（`issueIdOrKey`、`commentBody`、`contentFormat: "markdown"`）。
+Jira Service Management のプロジェクト（課題の `project` の `projectTypeKey` が `service_desk`）では、`jsmCommentType: "internalNote"` を付けると内部のメモになり、顧客に見えない。
+付けない・`publicComment` なら顧客に見える（`commentVisibility` で絞っても顧客には見える）。頼みに内部のメモとあるときに付ける。
+内部のメモも `listJiraIssueComments` で読め、`jsdPublic: false` が付く（ツールの説明による。実際の呼び出しでは確かめていない）。
 
 ## 依存を付ける
 
