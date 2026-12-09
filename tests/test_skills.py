@@ -9,13 +9,16 @@ and that nothing from the dropped `peer.py` / `--implementer` design is left in 
 from __future__ import annotations
 
 import json
-import os
 import re
 import shlex
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # also when run as tests.test_skills
+from git_env import isolated_git_env  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 REVIEW = (ROOT / "plugins" / "review" / "skills" / "review" / "SKILL.md").read_text(encoding="utf-8")
@@ -131,8 +134,7 @@ def repository_files() -> list[str]:
     ROOT except `.git` and `__pycache__`, since an archive holds only the repository's own files.
     """
     with tempfile.TemporaryDirectory() as home:
-        env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
-        env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1", HOME=home, XDG_CONFIG_HOME=home)
+        env = isolated_git_env(home)
         try:
             top = subprocess.run(["git", "rev-parse", "--show-toplevel"], cwd=ROOT, env=env, capture_output=True, text=True)
         except FileNotFoundError:

@@ -45,6 +45,9 @@ import unittest
 import urllib.parse
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # also when run as tests.test_auto_commands
+from git_env import isolated_git_env  # noqa: E402
+
 ROOT = Path(__file__).resolve().parent.parent
 TASK = ROOT / "plugins" / "auto" / "skills" / "task"
 REFERENCES = TASK / "references"
@@ -196,14 +199,6 @@ def needs(*tools: str):
     missing = [tool for tool in tools if shutil.which(tool) is None]
     return unittest.skipUnless(not missing, f"{'・'.join(missing)} が無い")
 
-
-def isolated_git_env(home: str) -> dict[str, str]:
-    """The environment for the git these tests run: none of the person's or the system's git settings, no GIT_* variable or
-    shell start-up file from outside, and a fixed author."""
-    env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_") and key not in ("BASH_ENV", "ENV")}
-    env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1", HOME=home, XDG_CONFIG_HOME=home,
-               GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.invalid", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@example.invalid")
-    return env
 
 
 def fill(line: str, table: dict[str, str], spans: dict[str, str] | None = None) -> str:
