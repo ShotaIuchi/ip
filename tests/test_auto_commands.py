@@ -101,7 +101,7 @@ SKILL_REPO = ('SKILL.md', 'gh api repos/<owner>/<repo>')
 SKILL_LS_CLAUDE = ('SKILL.md', "(unset <外す名前の並び> && git ls-remote origin 'refs/heads/claude/*')")
 SKILL_LS_KEY = ('SKILL.md', "(unset <外す名前の並び> && git ls-remote origin 'refs/heads/claude/<ブランチ名のキー>--*')")
 SKILL_MERGE_BASE = ('SKILL.md', "git -C '<作業場所>' merge-base 'origin/<ベース>' HEAD")
-SKILL_LOG = ('SKILL.md', "git -C '<作業場所>' log --no-show-signature --format='%H%n%B'")
+SKILL_LOG = ('SKILL.md', "git -C '<作業場所>' log --no-show-signature --no-mailmap --format='%H%n%B'")
 # checks.md
 CHECKS_ACTIVITY = ('checks.md', "gh api -X GET 'repos/<owner>/<repo>/activity' --paginate -F per_page=100 -f ref='refs/heads/<PR のブランチ>' --jq '.[] | {activity_type, before, after, timestamp, actor: .actor.login}'")
 CHECKS_WORKFLOWS = ('checks.md', 'gh api -X GET \'repos/<owner>/<repo>/contents/.github/workflows\' -f ref=\'<head の sha | ベースの先頭の sha>\' --jq \'.[] | select(.type == "file") | .path\'')
@@ -115,7 +115,7 @@ CHECKS_RUN_OUTPUT = ('checks.md', "gh api 'repos/<owner>/<repo>/check-runs/<id>'
 CHECKS_JOB_LOGS = ('checks.md', "gh api 'repos/<owner>/<repo>/actions/jobs/<id>/logs'")
 # git-history.md
 HISTORY_LS_CLAUDE = ('git-history.md', "(unset <外す名前の並び> && git ls-remote origin 'refs/heads/claude/*')")
-HISTORY_TRAILERS = ('git-history.md', "git log --no-show-signature --format='%H %(trailers:key=Auto-Task,valueonly,separator=%x2C)' 'origin/<既定のブランチ>..origin/<ブランチ>'")
+HISTORY_TRAILERS = ('git-history.md', "git log --no-show-signature --no-mailmap --format='%H %(trailers:key=Auto-Task,valueonly,separator=%x2C)' 'origin/<既定のブランチ>..origin/<ブランチ>'")
 HISTORY_APPROVED_IS_ANCESTOR = ('git-history.md', "(unset <外す名前の並び> && git merge-base --is-ancestor '<承認の commit_id>' '<head の sha>')")
 HISTORY_AFTER_APPROVAL = ('git-history.md', "(unset <外す名前の並び> && git rev-list --parents '<承認の commit_id>..<head の sha>' --not 'origin/<ベース>')")
 HISTORY_PARENT_ON_BASE = ('git-history.md', "git merge-base --is-ancestor '<親>' 'origin/<ベース>'")
@@ -3662,6 +3662,43 @@ class SettingsProgramsTest(GitCase):
         self.assertEqual(self.sh(PREPARE_TOPLEVEL, cwd=clone).stdout.strip(), os.path.realpath(clone))
         self.assertEqual(self.sh(GIT_TOPLEVEL, {"作業場所": sq(clone)}).stdout.strip(), os.path.realpath(clone))
         self.assertEqual(self.sh(SKILL_MERGE_BASE, {"作業場所": sq(clone), "ベース": "main"}).stdout, parent + "\n")
+        self.assertEqual((self.ran(), Path(hooks).read_text(encoding="utf-8"), Path(programs).read_text(encoding="utf-8")), ([], "", ""),
+                         "no hook and no program of git's settings ran")
+
+    @runs(HISTORY_TRAILERS, SKILL_LOG)
+    def test_logs_in_a_partial_clone_with_a_mailmap_blob(self):  # log.mailmap is on by default; mailmap.blob names a blob a partial clone lacks
+        self.commit(self.seed, {".mailmap": "A <a@example.invalid> <b@example.invalid>\n"}, "mailmap")
+        self.git(self.seed, "push", "-q", "origin", "main")
+        fix = self.branch("claude/proj-1--fix", {"b.txt": "b\n"}, "fix\n\nAuto-Task: PROJ-1")
+        self.git(self.origin, "config", "uploadpack.allowFilter", "true")
+        self.git(None, "clone", "-q", "--no-checkout", "--filter=blob:none", f"file://{self.origin}", self.clone)
+        # the program that fetches what the partial clone lacks (as ssh's command would for a remote over ssh), all on this machine
+        self.git(self.clone, "config", "remote.origin.uploadpack", recorder(self, "upload-pack", self.log, 'exec git upload-pack "$@"'))
+        self.git(self.clone, "config", "mailmap.blob", "origin/main:.mailmap")
+        trailers = self.sh(HISTORY_TRAILERS, {"既定のブランチ": "main", "ブランチ": "claude/proj-1--fix"}, cwd=self.clone).stdout
+        self.assertEqual(trailers, f"{fix} PROJ-1\n")
+        self.assertTrue(self.sh(SKILL_LOG, {"作業場所": sq(self.clone)}, cwd=self.clone).stdout.startswith(self.sha(self.clone, "HEAD") + "\n"))
+        self.assertEqual(self.ran(), [], "with --no-mailmap, log fetches nothing and runs no program")
+        # the same log without --no-mailmap fetches the blob, through the program, with the Webhook's variables: what this test would see
+        subprocess.run(["git", "-C", self.clone, "log", "--no-show-signature", "--format=%H", "-1", "origin/main"], env=self.env, check=True,
+                       capture_output=True)
+        self.assertEqual(self.ran(), ["upload-pack seen"])
+
+    @runs(SETTINGS_CALL)
+    def test_remote_get_url_in_settings_sh(self):  # settings.sh's `git remote get-url origin` runs before the names are known
+        self.git(None, "clone", "-q", self.origin, self.clone)
+        hooks = self.hooked(self.clone)
+        programs = config_programs(self, self.clone)
+        for key, value in (("core.sshCommand", recorder(self, "ssh", self.log, "exit 1")), ("credential.helper", recorder(self, "credential", self.log, "exit 0")),
+                           ("gpg.program", recorder(self, "gpg", self.log, "exit 1")), ("core.askPass", recorder(self, "askpass", self.log, "exit 1")),
+                           ("remote.origin.uploadpack", recorder(self, "upload-pack", self.log, "exit 1")),
+                           ("core.pager", recorder(self, "pager", self.log, "cat")), ("log.showSignature", "true"),
+                           (f"url.ssh://git@{HOST}/{OWNER}/.insteadOf", os.path.dirname(self.origin) + "/")):
+            self.git(self.clone, "config", key, value)
+        Path(hooks).write_text("", encoding="utf-8")
+        Path(programs).write_text("", encoding="utf-8")
+        result = self.sh(SETTINGS_CALL, {"このスキルのディレクトリ": sq(str(TASK))}, spans={CALL_TAIL: " --"}, cwd=self.clone)
+        self.assertEqual(json.loads(result.stdout)["repository"], f"{HOST}/{OWNER}/origin", "the URL, rewritten by insteadOf, was read")
         self.assertEqual((self.ran(), Path(hooks).read_text(encoding="utf-8"), Path(programs).read_text(encoding="utf-8")), ([], "", ""),
                          "no hook and no program of git's settings ran")
 

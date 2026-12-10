@@ -8,7 +8,7 @@
 
 ```bash
 (unset <外す名前の並び> && git ls-remote origin 'refs/heads/claude/*')
-git log --no-show-signature --format='%H %(trailers:key=Auto-Task,valueonly,separator=%x2C)' 'origin/<既定のブランチ>..origin/<ブランチ>'
+git log --no-show-signature --no-mailmap --format='%H %(trailers:key=Auto-Task,valueonly,separator=%x2C)' 'origin/<既定のブランチ>..origin/<ブランチ>'
 ```
 `<ブランチ>` には、1つ目が出したブランチのうち `git.md` の「ブランチ名」の2つ目が通るものだけを入れる（合わないものはコマンドに渡さず、扱わなかったブランチとして報告に書く）。
 そのうち、`github-pr.md` の「PR を探す」で集めたどの PR の `head` でもなく、ブランチで絞った一覧（`github-pr.md` の「PR を探す」の3つ目。閉じた PR も数える）でも PR の無いものが、PR の無いブランチである。

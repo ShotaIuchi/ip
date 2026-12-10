@@ -19,6 +19,9 @@
 # 利用者の環境変数で振る舞いが変わる道具には頼らない: 形の確かめと置き場所の組み立ては jq で行い（grep・sed・tr は GREP_OPTIONS・
 # ロケールなどで出力が変わる）、find はロケールに依らない C で走らせる。CDPATH は cd を変えるので外す（bash 3.2 の -p は外さない）。
 # git は環境（GIT_DIR など）をそのまま使う: この実行のほかの git と gh も同じ環境で同じ origin を読むので、そろえるため。
+# 走らせる git は `git remote get-url origin` だけで、git.md の「設定のプログラムを走らせない読み取り」の1つ（設定の URL を insteadOf で
+# 書き換えて出すだけで、remote に繋がず、フック・ssh のコマンド・認証の helper・core.fsmonitor などを走らせない）。外す名前はこの
+# スクリプトの出力で決まるので、Webhook の環境変数を外さずに走らせる（git.md の「Webhook の環境変数を渡さない」）。
 # jq は HOME=/dev/null で走らせ、利用者の ~/.jq（組み込みの関数を差し替えうる）を読まない（notify.md の「Webhook」の1つ目）。
 
 set -o pipefail

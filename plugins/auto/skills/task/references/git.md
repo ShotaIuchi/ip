@@ -20,10 +20,12 @@ GitHub の操作は `github-pr.md`、履歴を読んで確かめる操作は `gi
   `<外す名前の並び>` は、settings.md の「スクリプト」の出力の `unset`（どの段の `slack-webhook-env` の名前も。送り方によらない）を1つずつ単一引用符で囲んで空白で並べたもの。
   一覧が空なら `unset <外す名前の並び> &&` を除く（`unset ''` は zsh と macOS の bash 3.2 で失敗するので書かない）。一覧がそろうのは終了コードが 0 のときだけ（settings.md の「終了コード」）で、
   そうでなければ名前が分からないので、これらのコマンドを走らせない（Step 1 で止まる。prepare.md の「取ってくる」）。外しても守れないことは notify.md の「守りの限り」。
-- **設定のプログラムを走らせない読み取り**: ref とコミットだけを読み、作業ツリー・index・tree・blob を読まず、ネットワークに出ない次の形だけ（git 2.52 の実際の動きと文書で確かめた）:
+- **設定のプログラムを走らせない読み取り**: ref とコミット（`config --get`・`remote get-url` は設定）だけを読み、作業ツリー・index・tree・blob を読まず、ネットワークに出ない次の形だけ（git 2.52 の実際の動きと文書で確かめた）:
   `rev-parse`（ref・コミットを指す名前と `--show-toplevel`・`--is-shallow-repository`・`--abbrev-ref`・`--verify` だけ）・`merge-base`・`rev-list`（`--objects`・`--format` を付けない）・
-  `log --no-show-signature --format='<%G を含まない形>'`（差分を出すオプションを付けない）・`show-ref`・`config --get`。ほか（`ls-remote`・`merge-tree`・`worktree`・`check-ref-format` も）は外す形にする。
-  `log` は `log.showSignature` か署名の形（`%G…`）で `gpg.program` を走らせ、`^{tree}`・`<rev>:<パス>` は tree を読むので入れない。読むコミットは、ref の名前（`HEAD`・`origin/…`）か、
+  `log --no-show-signature --no-mailmap --format='<%G を含まない形>'`（差分を出すオプションを付けない。`--no-mailmap` は部分 clone で `mailmap.blob` を取りにいかないため）・
+  `show-ref`・`config --get`・`remote get-url`。ほか（`ls-remote`・`merge-tree`・`worktree`・`check-ref-format` も）は外す形にする。
+  `log` は `log.showSignature` か署名の形（`%G…`）で `gpg.program` を走らせ、既定で有効な `log.mailmap` で `mailmap.blob` の blob を読む。
+  `remote get-url` は設定の URL を `insteadOf` で書き換えて出すだけで、remote に繋がない。`^{tree}`・`<rev>:<パス>` は tree を読むので入れない。読むコミットは、ref の名前（`HEAD`・`origin/…`）か、
   手元の git が出した sha（`rev-list` が出した親など）で指すものだけにし、API から来た sha（承認の `commit_id`・head の sha）を読むものは外す形にする
   （部分 clone は手元に無い tree・blob・コミットを読むときに取りにいき、ssh のコマンドや認証の helper が走るため）。ページャーは出力が端末のときだけ走り、このスキルのコマンドの出力は端末でないので数えない。
 - **値の渡し方**: パス・ref・ブランチ名・ファイル名は単一引用符で囲み、中の `'` は `'\''` に置き換える。外から来る文字列（チケット・PR の文、API と `git ls-remote` で読んだブランチ名）は、確かめたものだけを渡す:

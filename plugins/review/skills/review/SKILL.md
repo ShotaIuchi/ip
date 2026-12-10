@@ -290,7 +290,7 @@ argument-hint: "<ファイルパス | staged | diff | branch BASE..HEAD | since 
 | ファイルパス | 指定ファイルを読む |
 | `staged` | `(<外す> git diff --cached)` |
 | `diff` | `(<外す> git diff)`（未ステージ） |
-| `branch BASE..HEAD` | `(<外す> git diff 'BASE..HEAD')` と `(<外す> git log --no-show-signature --format='%s%n%b' 'BASE..HEAD')` |
+| `branch BASE..HEAD` | `(<外す> git diff 'BASE..HEAD')` と `(<外す> git log --no-show-signature --no-mailmap --format='%s%n%b' 'BASE..HEAD')` |
 | `since <ref>` | `(<外す> git diff '<ref>')`（`<ref>` から作業ツリーまで。コミット済みと未コミットの両方。未追跡のファイルは `git add -N` したものだけが入る） |
 | `pr 123` / `#123` | `gh pr view 123 --json title,body` と `gh pr diff 123`。リンクされた Issue があれば読む。番号は数字だけであることを確かめる（数字以外が入っていたら、コマンドに入れずにユーザーに聞く） |
 | 空 | `(<外す> git diff --cached)` → 空なら `(<外す> git diff)` → 空ならブランチの差分 `(<外す> git diff '<ベースブランチ>...HEAD')`（ベースブランチとの分岐点から HEAD まで）。`<ベースブランチ>` は `git rev-parse --abbrev-ref origin/HEAD` の出力（例: `origin/main`）。失敗したら `main`、無ければ `master`（`git rev-parse --verify` で有無を確かめる）。どれも無ければユーザーに聞く |
@@ -315,7 +315,7 @@ argument-hint: "<ファイルパス | staged | diff | branch BASE..HEAD | since 
 標準レビュー機能はパスを外して渡せないことがあるが、外したパスへの指摘は「正確性: 標準レビュー機能に任せる」の採用の決まりで外れる。
 
 **外す環境変数**: 呼び出し元（`loop` など）が外す環境変数の名前（Webhook の URL など秘密を入れたもの）を伝えたら控え、リポジトリのコード（テスト・変異テスト・ビルド・依存を入れるコマンド）と、
-下の読み取りのほかのすべての git の操作を走らせる誰もが、その環境変数を外して走らせるようにする（秘密をリポジトリのコードと、git の設定から走るプログラム（フック・ssh のコマンド・認証の helper・フィルタ・textconv・`core.fsmonitor`・マージドライバ・`gpg.program` など）に渡さないため。外すものを名前で並べると、足した操作が漏れるため）。外さずに走らせてよい git は、設定のプログラムを走らせない読み取り: `rev-parse`（ref・コミットを指す名前と `--show-toplevel`・`--is-shallow-repository`・`--abbrev-ref`・`--verify` だけ）・`merge-base`・`rev-list`（`--objects`・`--format` を付けない）・`log --no-show-signature --format='<%G を含まない形>'`（差分を出すオプションを付けない）・`show-ref`・`config --get` で、ref の名前（`HEAD`・`origin/…`）か手元の git が出した sha を読むものだけ（人や API から来た名前・sha は手元に無いことがあり、部分 clone は取りにいくため）。自前の観点・別の AI・任せる先（標準レビュー機能）への指示には、
+下の読み取りのほかのすべての git の操作を走らせる誰もが、その環境変数を外して走らせるようにする（秘密をリポジトリのコードと、git の設定から走るプログラム（フック・ssh のコマンド・認証の helper・フィルタ・textconv・`core.fsmonitor`・マージドライバ・`gpg.program` など）に渡さないため。外すものを名前で並べると、足した操作が漏れるため）。外さずに走らせてよい git は、設定のプログラムを走らせない読み取り: `rev-parse`（ref・コミットを指す名前と `--show-toplevel`・`--is-shallow-repository`・`--abbrev-ref`・`--verify` だけ）・`merge-base`・`rev-list`（`--objects`・`--format` を付けない）・`log --no-show-signature --no-mailmap --format='<%G を含まない形>'`（差分を出すオプションを付けない。`--no-mailmap` は部分 clone で `mailmap.blob` を取りにいかないため）・`show-ref`・`config --get`・`remote get-url` で、ref の名前（`HEAD`・`origin/…`）か手元の git が出した sha を読むものだけ（人や API から来た名前・sha は手元に無いことがあり、部分 clone は取りにいくため）。自前の観点・別の AI・任せる先（標準レビュー機能）への指示には、
 次の1行を、`<外す>` を `unset '<名前>' '<名前>' &&`（伝えられた名前をすべて並べる）に置き換えて入れる。指示を渡せない任せる先（Claude Code の `code-review` と、
 サブエージェントに任せられないときの `review-agent`）には任せず、正確性も自前の観点として回す（「正確性: 標準レビュー機能に任せる」）。別の AI のコマンド（「呼び方」の手順3）は、先頭に `<外す>` を足して走らせる
 （手順3の「そのまま使う」の例外。シェルの呼び出しの中だけで外れる）。まとめ役が自分でコマンド（差分を書き出す `git diff`・PR の head を取る `git fetch`・`git worktree add` も）を走らせるときも同じ形にする。名前が伝えられなければ、この決まりは使わない。

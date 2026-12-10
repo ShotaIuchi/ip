@@ -272,10 +272,11 @@ def violations(text: str) -> list[str]:
 # review:loop's and review's rule; every other git runs in a subshell that takes them out. Judged by this list, not by names of
 # operations that do run a program (a new operation would slip past such names).
 READS = ("`rev-parse`（ref・コミットを指す名前と `--show-toplevel`・`--is-shallow-repository`・`--abbrev-ref`・`--verify` だけ）・`merge-base`・"
-         "`rev-list`（`--objects`・`--format` を付けない）・`log --no-show-signature --format='<%G を含まない形>'`（差分を出すオプションを付けない）・"
-         "`show-ref`・`config --get`")
+         "`rev-list`（`--objects`・`--format` を付けない）・`log --no-show-signature --no-mailmap --format='<%G を含まない形>'`"
+         "（差分を出すオプションを付けない。`--no-mailmap` は部分 clone で `mailmap.blob` を取りにいかないため）・`show-ref`・`config --get`・`remote get-url`")
 READ_OPTIONS = {"rev-parse": {"--show-toplevel", "--is-shallow-repository", "--abbrev-ref", "--verify"}, "merge-base": {"--is-ancestor"},
-                "rev-list": {"--parents", "--not"}, "log": {"--no-show-signature"}, "show-ref": set(), "config": {"--get"}}
+                "rev-list": {"--parents", "--not"}, "log": {"--no-show-signature", "--no-mailmap"}, "show-ref": set(), "config": {"--get"},
+                "remote": set()}
 # what a read may name: a ref, or a sha git printed here (rev-list's parents); a sha from the API may be missing, and a partial
 # clone fetches what is missing, through ssh's command and the credential helper
 LOCAL_REV = re.compile(r"'?(?:HEAD|origin/HEAD|origin/<[^<>']+>|<親>)(?:\.\.(?:HEAD|origin/<[^<>']+>))?'?")
@@ -322,7 +323,8 @@ def git_outside_the_rule(code: str) -> list[str]:
         for word in re.findall(r"(?:[^\s'|;&()]|'[^']*')+|\|\||&&|[|;&()]", code[match.end():]):
             if re.fullmatch(r"\|\||&&|[|;&()]", word):
                 break  # the end of this git's words
-            words.append(word)
+            if not re.match(r"\d*[<>]", word):  # a redirection (`2>/dev/null`) is the shell's, not an operand of git
+                words.append(word)
         while words and (words[0] in ("--literal-pathspecs", "--no-optional-locks") or words[0] in ("-C", "-c")):
             words = words[2:] if words[0] in ("-C", "-c") else words[1:]
         if not words or words[0] == "…":
@@ -333,9 +335,11 @@ def git_outside_the_rule(code: str) -> list[str]:
         read = sub in READ_OPTIONS and all(option in READ_OPTIONS[sub] or (sub == "log" and option.startswith("--format=")) for option in options)
         if sub == "log":
             formats = [option for option in options if option.startswith("--format=")]
-            read = read and "--no-show-signature" in options and len(formats) == 1 and "%G" not in formats[0]
+            read = read and {"--no-show-signature", "--no-mailmap"} <= set(options) and len(formats) == 1 and "%G" not in formats[0]
         if sub == "config":
             read = read and options == ["--get"]
+        elif sub == "remote":
+            read = read and operands == ["get-url", "origin"]
         elif sub != "show-ref":
             read = read and all(LOCAL_REV.fullmatch(operand) and "^{" not in operand for operand in operands)
         if read:
@@ -1039,9 +1043,10 @@ class DependencyTest(unittest.TestCase):
         # 決めた方針「外す git の操作の決め方」: one list of the reads that run as they are, and why each is on it (what was tried)
         reads = re.sub(r"\n\s*", "", labeled(sections(GIT, "##")["共通"], "設定のプログラムを走らせない読み取り"))
         self.assertIn(READS, reads)
-        assert_words(self, reads, ("ref とコミットだけを読み、作業ツリー・index・tree・blob を読まず、ネットワークに出ない", "git 2.52 の実際の動きと文書で確かめた",
+        assert_words(self, reads, ("ref とコミット（`config --get`・`remote get-url` は設定）だけを読み、作業ツリー・index・tree・blob を読まず、ネットワークに出ない", "git 2.52 の実際の動きと文書で確かめた",
                                    "ほか（`ls-remote`・`merge-tree`・`worktree`・`check-ref-format` も）は外す形にする",
-                                   "`log.showSignature` か署名の形（`%G…`）で `gpg.program` を走らせ", "`^{tree}`・`<rev>:<パス>` は tree を読むので入れない",
+                                   "`log.showSignature` か署名の形（`%G…`）で `gpg.program` を走らせ", "既定で有効な `log.mailmap` で `mailmap.blob` の blob を読む",
+                                   "`remote get-url` は設定の URL を `insteadOf` で書き換えて出すだけで、remote に繋がない", "`^{tree}`・`<rev>:<パス>` は tree を読むので入れない",
                                    "ref の名前（`HEAD`・`origin/…`）か、手元の git が出した sha", "API から来た sha（承認の `commit_id`・head の sha）を読むものは外す形にする",
                                    "部分 clone は手元に無い tree・blob・コミットを読むときに取りにいき", "ページャーは出力が端末のときだけ走り"))
         # every git that the documents run (auto:task's and auto:setup's, review:loop's and review's) is one of those reads, or runs in
@@ -1055,15 +1060,25 @@ class DependencyTest(unittest.TestCase):
                 with self.subTest(path=name, code=code[:70]):
                     self.assertEqual(git_outside_the_rule(code), [])
         self.assertGreaterEqual(found, 60, "the documents' git commands are found")
+        # settings.sh runs before the names to take out are known (they are its output), so each git it runs is one of the reads
+        script = SETTINGS_SCRIPT.read_text(encoding="utf-8")
+        script_runs = [line for line in script.splitlines() if not line.lstrip().startswith("#") and re.search(r"(?<![\w-])git\s", line)]
+        self.assertGreaterEqual(len(script_runs), 1, "settings.sh's git is found")
+        for code in script_runs:
+            with self.subTest(path="settings.sh", code=code[:70]):
+                self.assertEqual(git_outside_the_rule(code), [])
+        self.assertIn("git.md の「設定のプログラムを走らせない読み取り」の1つ", script)
         # the checker itself: a git that runs a program of the settings, or a read of a sha from the API, is caught when it is
         # left in the open; and the reads that are on the list are not
         for code in ("git ls-remote origin 'refs/heads/claude/*'", "git merge-tree --write-tree '<親1>' '<親2>'", "git rev-parse '<コミット>^{tree}'",
                      "git log --format='%H' 'origin/<a>..origin/<b>'", "git log --no-show-signature --format='%G?' HEAD", "git -C '<作業場所>' log",
-                     "git merge-base --is-ancestor '<承認の commit_id>' '<head の sha>'", "x | git -C '<p>' hash-object --stdin", "git check-ref-format --branch '<名前>'"):
+                     "git merge-base --is-ancestor '<承認の commit_id>' '<head の sha>'", "x | git -C '<p>' hash-object --stdin", "git check-ref-format --branch '<名前>'",
+                     "git log --no-show-signature --format='%H' HEAD", "git remote set-url origin 'x'", "git remote get-url '<名前>'", "git remote -v"):
             with self.subTest(caught=code):
                 self.assertNotEqual(git_outside_the_rule(code), [])
         for code in ("git -C '<作業場所>' merge-base 'origin/<ベース>' HEAD", "git rev-parse 'origin/<ベース>'", "(unset <外す名前の並び> && git ls-remote origin 'x')",
-                     "(<外す> git diff '<ref>')", "git log --no-show-signature --format='%H %(trailers:key=A)' 'origin/<a>..origin/<b>'"):
+                     "(<外す> git diff '<ref>')", "git log --no-show-signature --no-mailmap --format='%H %(trailers:key=A)' 'origin/<a>..origin/<b>'",
+                     "repository=$(git remote get-url origin 2>/dev/null | jq -Rrs '.')"):
             with self.subTest(passed=code):
                 self.assertEqual(git_outside_the_rule(code), [])
         for line in [line for path, text in COMMAND_DOCS for line in git_runs(text)] + git_runs(loop):  # the diffs of the marks run no textconv
