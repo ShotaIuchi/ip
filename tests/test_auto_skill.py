@@ -1186,7 +1186,9 @@ class BaseNameTest(unittest.TestCase):
     def test_two_checks(self):
         assert_words(self, self.passing, ("このスキルのブランチ（`claude/` で始まるもの）は下の「ブランチ名」の2つ目が通るもの",
                                           "ベースと既定のブランチ（`<ベース>`・`<既定のブランチ>`）は `(unset <外す名前の並び> && git check-ref-format --branch '<名前>')` が通り、名前そのものを出すもの",
-                                          "`env HOME=/dev/null jq -rn --arg v '<名前>' '$v|@uri'`", "`<URL エンコードしたベース>`"))
+                                          "下の「パスに入れる名前」で符号化したもの（`<URL エンコードしたベース>`）"))
+        assert_words(self, labeled(sections(GIT, "##")["共通"], "パスに入れる名前"),
+                     ("jq 1.6 までの `@uri` は `!*'()` を残すので、それも `%XX` にして", "予約しない文字（`A-Za-z0-9-._~`）と `%XX` だけにする"))
         assert_words(self, sections(PR, "##")["共通"], ("`git.md` の「共通」の値の渡し方", "ベースと既定のブランチは `git check-ref-format --branch`",
                                                        "`<URL エンコードしたベース>`"))
         self.assertIn("`git.md` の「共通」のとおり名前を確かめる", sections(PREPARE, "##")["確かめること"])
@@ -1213,7 +1215,7 @@ class BaseNameTest(unittest.TestCase):
     @needs("git", "bash", "jq")
     def test_the_check_and_the_encoding_run_as_written(self):  # in a scratch repository, with what the API could hand back
         check = re.search(r"`\(unset <外す名前の並び> && (git check-ref-format --branch '<名前>')\)`", self.passing).group(1)
-        encode = re.search(r"`(env HOME=/dev/null jq -rn --arg v '<名前>' '\$v\|@uri')`", self.passing).group(1)
+        encode = re.search(r"(?m)^(env HOME=/dev/null jq -rn --arg v '<名前>' '\$v\|@uri\|[^'\n]*')$", sections(GIT, "##")["共通"]).group(1)
         with tempfile.TemporaryDirectory() as root:
             env = isolated_git_env(root)
 
@@ -1233,12 +1235,13 @@ class BaseNameTest(unittest.TestCase):
                 with self.subTest(name=name):
                     result = run(check, name)
                     self.assertFalse(result.returncode == 0 and result.stdout.strip() == name)
-            # jq 1.6 leaves `!*'()` as they are and 1.7 encodes them, so the result is checked by what it means, not by its letters
-            for name in ("release/1.x", "it's#1", "a b?c%d"):
+            # unreserved letters and %XX only, whatever jq leaves of `!*'()` (tests/test_auto_commands.py runs it as jq 1.6 too)
+            for name in ("release/1.x", "it's#1", "a b?c%d", "(it's)!*", "機能/新"):
                 with self.subTest(encode=name):
                     encoded = run(encode, name).stdout.strip()
+                    self.assertEqual(encoded, urllib.parse.quote(name, safe=""))
+                    self.assertRegex(encoded, r"\A(?:[A-Za-z0-9._~-]|%[0-9A-F]{2})+\Z")
                     self.assertEqual(urllib.parse.unquote(encoded), name)
-                    self.assertNotRegex(encoded, r"[/# ?]|%(?![0-9A-F]{2})", "a path separator, a fragment, a space, a query or a bare % is left")
             self.assertEqual(run(encode, "release/1.x").stdout.strip(), "release%2F1.x")
 
 

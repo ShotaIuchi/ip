@@ -138,7 +138,10 @@ GIT_STAGE = ('git.md', "(unset <外す名前の並び> && git -C '<作業場所>
 GIT_COMMIT = ('git.md', "(unset <外す名前の並び> && git -C '<作業場所>' commit -F '<メッセージのファイル>')")
 GIT_COMMITTED_MARK = ('git.md', "(unset <外す名前の並び> && git -C '<作業場所>' diff --no-ext-diff --no-textconv --no-color --no-renames --full-index --src-prefix=a/ --dst-prefix=b/ '<分岐点>' HEAD | git -C '<作業場所>' hash-object --stdin)")
 GIT_CHECK_REF_FORMAT = ('git.md', "(unset <外す名前の並び> && git check-ref-format --branch '<名前>')")
-GIT_ENCODE = ('git.md', "env HOME=/dev/null jq -rn --arg v '<名前>' '$v|@uri'")
+# the encoding of a value for an API path (git.md and github-rest.md give the same program): jq's `@uri`, then `!*'()`, which
+# jq 1.6 and older leave as they are, as `%XX` too
+URI_PROGRAM = '$v|@uri|explode|map({"33": "%21", "39": "%27", "40": "%28", "41": "%29", "42": "%2A"}[tostring] // ([.]|implode))|add // ""'
+GIT_ENCODE = ('git.md', "env HOME=/dev/null jq -rn --arg v '<名前>' '" + URI_PROGRAM + "'")
 # github-pr.md
 PR_REPO = ('github-pr.md', "gh api 'repos/<owner>/<repo>' --jq '{full_name, default_branch, allow_squash_merge, allow_merge_commit, allow_rebase_merge}'")
 PR_FIND_OPEN = ('github-pr.md', 'gh api -X GET \'repos/<owner>/<repo>/pulls\' --paginate -f state=open -F per_page=100 --jq \'.[] | select(.user.login == "<自分>" and (.head.ref | startswith("claude/")) and ((.body // "") | contains("<!-- auto:task "))) | {number, head: .head.ref, body, html_url, labels: [.labels[].name]}\'')
@@ -189,7 +192,7 @@ REST_LABEL_REMOVE = ('github-rest.md', "gh api --hostname '<host>' -X DELETE 're
 REST_CLOSE = ('github-rest.md', "gh api --hostname '<host>' -X PATCH 'repos/<owner>/<repo>/issues/<N>' -f state=closed -f state_reason='<completed | not_planned>'")
 REST_REOPEN = ('github-rest.md', "gh api --hostname '<host>' -X PATCH 'repos/<owner>/<repo>/issues/<N>' -f state=open")
 REST_CONNECTION = ('github-rest.md', "gh api --hostname '<host>' 'repos/<owner>/<repo>' --jq .full_name")
-REST_ENCODE = ('github-rest.md', "jq -rn --arg v '<ラベル>' '$v|@uri'")
+REST_ENCODE = ('github-rest.md', "env HOME=/dev/null jq -rn --arg v '<ラベル>' '" + URI_PROGRAM + "'")
 # settings.md: the call of the script that reads the settings (the rules run in the script, not in the document)
 SETTINGS_CALL = ('settings.md', "bash -p '<このスキルのディレクトリ>/scripts/settings.sh' -- '<引数の名前>' '<引数の値>'")
 SETTINGS_SCRIPT = TASK / "scripts" / "settings.sh"
@@ -493,6 +496,30 @@ class DocCase(unittest.TestCase):
             self.assertEqual(result.returncode == 0, ok, f"exit {result.returncode}: {line}\n{result.stderr}")
         return result
 
+    def assert_encodes(self, key: tuple[str, str], placeholder: str) -> None:
+        """An encoding command of a document (GIT_ENCODE, REST_ENCODE), run as written: each value comes out as RFC 3986's
+        unreserved letters and `%XX` only (what goes inside single quotes and into a path), the same as a strict encoder,
+        and decodes back. Also with what jq 1.6's `@uri` hands on (`!*'()` left as they are, put in for the `@uri` this jq
+        runs), and with a person's ~/.jq that redefines the builtins the program uses (taken away again after: the fake gh's
+        jq reads HOME)."""
+        self.assertIn(" '$v|@uri|", key[1])
+        person = Path(self.env["HOME"], ".jq")
+        person.write_text('def explode: []; def implode: "x"; def tostring: "x"; def add: "bent"; def map(f): [.[] | "bent"];\n', encoding="utf-8")
+        try:
+            for value in ENCODE_VALUES:
+                strict = urllib.parse.quote(value, safe="")
+                with self.subTest(encode=value):
+                    encoded = self.sh(key, {placeholder: sq(value)}).stdout
+                    self.assertEqual(encoded, strict + "\n")
+                    self.assertRegex(encoded[:-1], r"\A(?:[A-Za-z0-9._~-]|%[0-9A-F]{2})*\Z", "only unreserved letters and %XX")
+                    self.assertEqual(urllib.parse.unquote(encoded[:-1]), value)
+                with self.subTest(encode_after_jq_1_6=value):
+                    old = urllib.parse.quote(value, safe="!*'()")  # jq 1.5 and 1.6 keep `A-Za-z0-9-_.!~*'()`
+                    encoded = self.sh(key, {placeholder: sq(old)}, spans={" '$v|@uri|": " '$v|"}).stdout
+                    self.assertEqual(encoded, strict + "\n")
+        finally:
+            person.unlink()
+
 
 class CommandListTest(unittest.TestCase):
     def test_every_command_has_a_run(self):  # a command of the documents that no test runs fails here, and so does a stale run
@@ -502,6 +529,15 @@ class CommandListTest(unittest.TestCase):
         self.assertEqual([f"{file}: {command}" for file, command in covered if (file, command) not in COLLECTED], [],
                          "runs and exemptions of commands the documents no longer have")
         self.assertEqual(set(DECLARED) & set(EXEMPT), set(), "a command that runs is not exempt")
+
+    def test_every_jq_reads_no_jq_of_the_persons(self):  # a jq the documents run (not gh's --jq) is `env HOME=/dev/null jq`: a ~/.jq can redefine builtins
+        found = 0
+        for file, command in COLLECTED:
+            for match in re.finditer(r"(?<![-\w])jq ", command):
+                found += 1
+                with self.subTest(file=file, command=command[:90]):
+                    self.assertTrue(command[:match.start()].endswith("env HOME=/dev/null "), "jq without `env HOME=/dev/null`")
+        self.assertGreaterEqual(found, 5)
 
     def test_exemptions_have_reasons(self):
         for key, reason in EXEMPT.items():
@@ -537,6 +573,8 @@ class CommandListTest(unittest.TestCase):
 
 OWNER, REPO_NAME, HOST, ME = "octo", "hello-world", "github.example", "auto-me"
 REPO = f"repos/{OWNER}/{REPO_NAME}"
+# names and labels to encode: each of `!*'()`, a space, a `/`, Japanese, and what a path or a URL reads (`#?&%`)
+ENCODE_VALUES = ("main", "release/1.x", "it's", "won't fix", "a!b*c(d)e", "(it's)!*", "x y", "機能/新", "優先度/高", "fix#1", "a?b&c", "100%", "~_.-", "")
 BASE = {"owner": OWNER, "repo": REPO_NAME, "host": HOST, "自分": ME}
 HEAD_SHA = "c0ffee" + "1" * 34
 BASE_SHA = "ba5e00" + "2" * 34
@@ -1064,10 +1102,11 @@ class TrackerRestTest(DocCase):
 
     @runs(REST_LABEL_ADD, REST_LABEL_REMOVE, REST_ENCODE)
     def test_labels(self):  # 「ラベル」: the name as a value, and encoded in the path to take it off
-        for label in ("auto-stopped", "status: in review", "won't fix", "優先度/高", "a#b%c"):
+        self.assert_encodes(REST_ENCODE, "ラベル")
+        for label in ("auto-stopped", "status: in review", "won't fix", "優先度/高", "a#b%c", "(it's)!*"):
             with self.subTest(label=label):
                 encoded = self.sh(REST_ENCODE, {"ラベル": sq(label)}).stdout.strip()
-                self.assertEqual(urllib.parse.unquote(encoded), label)
+                self.assertEqual(encoded, urllib.parse.quote(label, safe=""))
                 self.gh.serve({f"POST {REPO}/issues/5/labels": {"json": [{"name": label}]}, f"DELETE {REPO}/issues/5/labels/{encoded}": {"json": []}})
                 self.sh(REST_LABEL_ADD, {**BASE, "N": "5", "ラベル": sq(label)})
                 self.sh(REST_LABEL_REMOVE, {**BASE, "N": "5", "URL エンコードしたラベル": encoded})
@@ -3200,18 +3239,7 @@ class WorktreeTest(GitCase):
             with self.subTest(name=name):
                 result = self.sh(GIT_CHECK_REF_FORMAT, {"名前": sq(name), **UNSET}, cwd=self.clone, ok=None)
                 self.assertFalse(result.returncode == 0 and result.stdout == name + "\n")
-        # jq 1.6 leaves `!*'()` as they are and 1.7 encodes them, so `it's` is checked by what it means
-        for name, expected in (("release/1.x", "release%2F1.x"), ("a b", "a%20b"), ("fix#1", "fix%231"), ("100%", "100%25"), ("機能/新", "%E6%A9%9F%E8%83%BD%2F%E6%96%B0"),
-                               ("a?b&c", "a%3Fb%26c"), ("it's", None)):
-            with self.subTest(encode=name):
-                encoded = self.sh(GIT_ENCODE, {"名前": sq(name)}).stdout
-                self.assertTrue(encoded.endswith("\n"))
-                encoded = encoded[:-1]
-                if expected is not None:
-                    self.assertEqual(encoded, expected)
-                self.assertEqual(urllib.parse.unquote(encoded), name)
-                self.assertRegex(encoded, r"^[A-Za-z0-9._~%!*'()-]+$")
-                self.assertNotRegex(encoded, r"%(?![0-9A-F]{2})", "a bare %")
+        self.assert_encodes(GIT_ENCODE, "名前")
 
     @runs(GIT_MKTEMP, GIT_WORKTREE_ADD, GIT_TOPLEVEL, SUBAGENTS_GIT_FORM, SUBAGENTS_LINE, GIT_INSTALL, SKILL_MERGE_BASE, GIT_PUSH, SKILL_LOG,
           GIT_WORKTREE_REMOVE)
