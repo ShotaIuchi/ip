@@ -115,12 +115,26 @@ class UnattendedTest(unittest.TestCase):
     def test_done_only_on_what_was_reviewed(self):  # a change made while review ran was never reviewed
         marks = self.rule("**レビューした差分の印**: 2-2")
         lines = [line.strip() for line in re.findall(r"```[^\n]*\n(.*?)```", marks, re.S)[0].splitlines() if line.strip()]
-        self.assertEqual(lines, ["git -C '<ルート>' diff --no-ext-diff --no-color --no-renames --full-index --src-prefix=a/ --dst-prefix=b/ '<起点>' | git -C '<ルート>' hash-object --stdin",
-                                 "git -C '<ルート>' -c core.quotePath=false ls-files --others --exclude-standard -z | git -C '<ルート>' hash-object --stdin"])
+        # the work tree is read with git's settings (a clean filter, an fsmonitor), so the names are taken out, and no textconv runs
+        self.assertEqual(lines, ["(<外す> git -C '<ルート>' diff --no-ext-diff --no-textconv --no-color --no-renames --full-index --src-prefix=a/ --dst-prefix=b/ '<起点>'"
+                                 " | git -C '<ルート>' hash-object --stdin)",
+                                 "(<外す> git -C '<ルート>' -c core.quotePath=false ls-files --others --exclude-standard -z | git -C '<ルート>' hash-object --stdin)"])
         for word in ("2-2 で `review` を呼ぶ直前と返った直後", "差分の中身の印と未追跡のファイルの一覧の印", "固定する",
                      "2-3 の「完了」は、2-2 の前後の印がどちらも同じときだけ", "状態を「無人のため停止」にして、種類 `印が違う` を「止まった理由」に書く"):
             with self.subTest(word=word):
                 self.assertIn(word, marks)
+
+    def test_names_to_take_out(self):  # its own rule, kept with or without a working place; without review, no reviewer it cannot tell
+        names = re.search(r"(?ms)^- \*\*外す環境変数\*\*.*?(?=^- \*\*)", LOOP)
+        self.assertIsNotNone(names, "a bullet of its own")
+        place = re.search(r"(?ms)^- \*\*作業場所を渡されたとき\*\*.*?(?=^- \*\*)", LOOP).group(0)
+        self.assertLess(LOOP.index("- **外す環境変数**"), LOOP.index("- **作業場所を渡されたとき**"), "defined before the working place uses it")
+        for word in ("作業場所を渡されたかによらない", "`<外す>` は `unset '<名前>' '<名前>' &&`", "`(<外す> <コマンド>)` の形で走らせる",
+                     "`review` を呼ぶときは同じ名前を渡す", "伝えられない先", "まとめ役が正確性の観点でレビューする"):
+            with self.subTest(word=word):
+                self.assertIn(word, names.group(0))
+        self.assertIn("（`<外す>` は「外す環境変数」）", place)
+        self.assertNotIn("`unset '<名前>'", place)
 
     def test_report(self):  # auto AC-13: what an unattended run adds to the report, and the ask it leaves out
         report = self.rule("**報告**")
@@ -156,8 +170,8 @@ class UnattendedTest(unittest.TestCase):
 
     def test_commands_run_in_the_working_place(self):  # the shell goes back to the session's directory on every call
         place = self.rule("**作業場所を渡されたとき**")
-        for word in ("毎回 `(cd '<作業場所>' && <コマンド>)` の形で実行する", "呼び出しごとに元のディレクトリに戻り", "次の呼び出しに残らない",
-                     "毎回 `cd '<path>' &&` を付ける", "<path> の下の絶対パスだけで行う", "変えないリポジトリ: <その出力>（この中は変えない）",
+        for word in ("毎回 `(cd '<作業場所>' && <外す> <コマンド>)` の形で実行する", "呼び出しごとに元のディレクトリに戻り", "次の呼び出しに残らない",
+                     "毎回 `cd '<path>' && <外す>` を付ける", "<path> の下の絶対パスだけで行う", "変えないリポジトリ: <その出力>（この中は変えない）",
                      "今いるディレクトリの `git rev-parse --show-toplevel` の出力と違えば"):
             with self.subTest(word=word):
                 self.assertIn(word, place)

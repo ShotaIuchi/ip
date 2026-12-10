@@ -18,10 +18,9 @@ PR のブランチへの活動（新しい順）のうち `branch_deletion` 以�
 - **終わった**: check run の `status` がすべて `completed`、suite の `status` もすべて `completed`（check run が1件も無いまま、suite 自身の `created_at` から1時間たった suite は数えない。
   チェックを作らないアプリの suite も push のたびに作られるため）、status の `total_count` が 0 か `state` が `pending` でない（`total_count` が 0 のときの `state` は `pending` になるので、0 なら status は無いものとする）。
 - **チェックが無い**（check run も status も0件）: まだ始まっていないものとして、今の head の push の時刻から1時間は、実行中と同じに次の実行を待つ。
-  1時間たっても0件なら、ベースの今の先頭（`git rev-parse 'origin/<ベース>'`）と head の1つ前のコミット（`git rev-parse '<head の sha>^1'`）のどちらにも数えるチェックが無く
+  1時間たっても0件なら、ベースの今の先頭（`git rev-parse 'origin/<ベース>'`）と head の1つ前のコミット（`(unset <外す名前の並び> && git rev-parse '<head の sha>^1')`）のどちらにも数えるチェックが無く
   （`github-pr.md` の「チェックの結果」をその sha で取る。check run と status を数え、どちらのコミットでも、そのコミットの下の「PR で走らない Actions」の check run だけは数えない）、
-  下の「PR で走るチェックの定義」も無いときだけチェック無しとする。どれかがあれば、チェック無しにせず、知らせて待つ。
-  チェック無しは終わって成功したものと扱い、SKILL.md の報告とレビューを依頼する通知に書く。
+  下の「PR で走るチェックの定義」も無いときだけチェック無しとする。どれかがあれば、チェック無しにせず、知らせて待つ。チェック無しは終わって成功したものと扱い、SKILL.md の報告とレビューを依頼する通知に書く。
 - **成功**: check run の `conclusion` が `success`・`skipped`・`neutral` だけで、status の `state` が `success`（無ければ問わない）。
 - **コードを直す失敗**: check run の `conclusion` が `failure`、status の `state` が `failure`・`error` のものだけ。中身は `gh api 'repos/<owner>/<repo>/check-runs/<id>' --jq .output` で読み、
   `app` が `github-actions` なら check run の `id` がジョブの id なので、`gh api 'repos/<owner>/<repo>/actions/jobs/<id>/logs'` でログも読む。

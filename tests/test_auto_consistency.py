@@ -1,23 +1,29 @@
-"""Checks that auto:task's documents define each rule once and point at it by name (docs/specs/2026-12-04-auto-task.md, AC-35).
+"""Checks that auto:task's documents define each rule once and point at it by name (docs/specs/2026-12-04-auto-task.md, AC-35;
+docs/specs/2026-12-10-auto-setup.md, AC-2 and AC-13 for the settings and the notice's ways of sending).
 
-The documents are the task skill's SKILL.md, every file of its references/, and the README's section on auto:task. They are
-instructions for an AI, so these tests read them as text. The convention they hold the documents to:
+The documents are the task skill's SKILL.md, every file of its references/, the setup skill's SKILL.md (which points into
+the task skill's references for the settings' rules), and the README's section on auto:task. They are instructions for an
+AI, so these tests read them as text. The convention they hold the documents to:
 - A rule is defined in one place, under an anchor: a heading, or a bold label at the start of a list item or paragraph
   (`**拾う条件**:`). Every other place that uses it names the anchor in 「」 and does not write its content again.
-- 「X」 always names an anchor. With nothing before it, the anchor is in the same file. `<file>.md の「X」` (also
+- 「X」 always names an anchor (outside a skill's frontmatter). With nothing before it, the anchor is in the same file. `<file>.md の「X」` (also
   `` `references/<file>.md` の ``, a Markdown link to the file, `SKILL.md の Step 2 の 7 の「X」`) points into that file,
-  `` `tracker:issue` の ``, `` `review:loop` の `` and `` `review` の `` into that skill's SKILL.md, `運用ファイルの` into
+  `` `tracker:issue` の ``, `` `review:loop` の ``, `` `review` の `` and `` `auto:task` の `` into that skill's SKILL.md, `運用ファイルの` into
   the tracker's tracker-format.md and `通知の` into result.md. A 「Y」 right after 「X」の, 「X」 or 「X」・ has X's file.
   Anchors are headings (also without a leading `3-3. ` or `Step 2 — `), bold labels at the start of a list item or
   paragraph, the first cell of a table row, and, inside code blocks, a line's leading `X: ` or `X = ` (the lines of the
   notice, the rules a prompt names). A literal string is written in backticks, not in 「」.
-- `Step N`, `Step N の M` and `N-N` name SKILL.md's steps, the numbered items of a step and its sub-steps, which exist.
+- `Step N`, `Step N の M` and `N-N` name SKILL.md's steps, the numbered items of a step and its sub-steps, which exist (in the
+  setup skill, its own steps).
 
 ReferenceTest checks the second and third: every 「X」 and every step number points at something that is there.
 DefinitionTest checks the first for the rules where two copies have drifted apart before (the stop conditions, the
 environment problem, the person's checkout mark, whether a ticket is stopped, what 「見る」 fetches, secret-like names,
 the pick conditions) and for the rules of the same kind (the followed writers, bot output, hard-to-undo decisions, no
-checks, push refusals, this skill's PR, the merge method, the notice for a PR waiting on a person, the dependencies).
+checks, push refusals, this skill's PR, the merge method, the notice for a PR waiting on a person, the dependencies, the
+temporary files, and the settings' place, form, order and checks, the account the run acts as, the Webhook, the connector
+and the text from outside in a notice). The README tells people three of them (2026-12-10-auto-setup.md AC-2, AC-12: the
+settings' place, their order and the connector's check), so those three do not count it; for the rest it counts too.
 Each rule has its anchor and a signature: the parts a copy would carry (the items of its list, its handling). Every unit
 of text (a list item with its continuation lines, a paragraph, a table row, a code line) outside the definition may hold at
 most the given number of them; a unit that holds more is a copy. A rule can also have a topic: then only units that
@@ -38,7 +44,8 @@ REFERENCES = TASK / "references"
 README_PATH = ROOT / "README.md"
 AUTO_HEADING = "## 無人でチケットを PR にしてマージまで進める（`auto:task`）"
 
-DOCS = {"SKILL.md": TASK / "SKILL.md", **{path.name: path for path in sorted(REFERENCES.glob("*.md"))}}
+SETUP = ROOT / "plugins" / "auto" / "skills" / "setup" / "SKILL.md"
+DOCS = {"SKILL.md": TASK / "SKILL.md", **{path.name: path for path in sorted(REFERENCES.glob("*.md"))}, "setup/SKILL.md": SETUP}
 TEXTS = {name: path.read_text(encoding="utf-8") for name, path in DOCS.items()}
 README = README_PATH.read_text(encoding="utf-8")
 TEXTS["README"] = AUTO_HEADING + README.split(AUTO_HEADING, 1)[1].split("\n## ", 1)[0]
@@ -55,6 +62,7 @@ OTHER_FILES = {
     "`tracker:issue`": ROOT / "plugins" / "tracker" / "skills" / "issue" / "SKILL.md",
     "`review:loop`": ROOT / "plugins" / "review" / "skills" / "loop" / "SKILL.md",
     "`review`": ROOT / "plugins" / "review" / "skills" / "review" / "SKILL.md",
+    "`auto:task`": TASK / "SKILL.md",  # the setup skill names the task skill's arguments
     "tracker-format.md": ROOT / "plugins" / "tracker" / "skills" / "setup" / "references" / "tracker-format.md",
     "unattended.md": ROOT / "plugins" / "tracker" / "skills" / "issue" / "references" / "unattended.md",
     "github-rest.md": ROOT / "plugins" / "tracker" / "skills" / "issue" / "references" / "github-rest.md",
@@ -115,8 +123,13 @@ def target_of(match: re.Match) -> str:
 
 
 def references(name: str, text: str):
-    """Each 「X」 of a document with the document it points into: (line number, target, X)."""
-    for number, line in enumerate(text.splitlines(), 1):
+    """Each 「X」 of a document with the document it points into: (line number, target, X). A skill's frontmatter is left out:
+    its description quotes what people say to start the skill."""
+    lines = text.splitlines()
+    body = lines.index("---", 1) + 1 if lines and lines[0] == "---" else 0
+    for number, line in enumerate(lines, 1):
+        if number <= body:
+            continue
         bare = INLINE_CODE.sub(lambda m: "\0" * len(m.group(0)), line)  # 「」 inside inline code is not a reference
         previous = None
         for match in BRACKET.finditer(bare):
@@ -171,6 +184,7 @@ class Rule:
     limit: int = 1     # how many of them a unit elsewhere may hold
     topic: str = ""    # if set, only units that match it are counted
     homonyms: tuple = ()  # other documents with an anchor of the same name for another rule (pointed at with their file)
+    readme: bool = True   # False: the README tells people this rule (2026-12-10-auto-setup.md AC-2, AC-12), so it is not a copy there
 
 
 RULES = (
@@ -197,7 +211,7 @@ RULES = (
     Rule("秘密らしい名前の確かめとその例外", "git.md", "秘密らしい名前",
          (r"名前を挙げ", r"で止め|止める", r"`\.env`"), limit=0, topic=r"秘密らしい(?:もの|ファイル|として)|秘密らしい名前(?!」)"),
     Rule("従う書き手", "SKILL.md", "従う書き手",
-         (r"書き込み権限", r"`--trusted-bots`", r"`atlassian`", r"報告者", r"1人でも従う書き手でなければ", r"顧客・アプリ|`customer`")),
+         (r"書き込み権限", r"`(?:--)?trusted-bots`", r"`atlassian`", r"報告者", r"1人でも従う書き手でなければ", r"顧客・アプリ|`customer`")),
     Rule("bot の出力に従うか", "state.md", "bot の出力に従うか",
          (r"呼びかけ", r"push (?:で|では)区切らない", r"引用", r"出力より前")),
     Rule("戻しにくい判断", "SKILL.md", "戻しにくい判断",
@@ -215,7 +229,51 @@ RULES = (
          (r"最後の push", r"印付きの PR のコメントで1回"), limit=0, topic=r"人の操作を待つ"),
     Rule("依存を入れる", "git.md", "依存を入れる",
          (r"clone の側", r"作業場所の中だけで", r"失敗したら環境の問題")),
+    # the Webhook's variable is taken out of every command that runs the repository's code; the rest points at it
+    Rule("Webhook の環境変数を渡さない", "git.md", "Webhook の環境変数を渡さない",
+         (r"どの段の `slack-webhook-env`", r"送り方によらない", r"新しく足した操作が漏れる", r"サブシェルの中だけ", r"`unset ''`", r"URL をそのコードに渡さず",
+          r"単一引用符で囲んで空白で並べた", r"一覧が空なら")),
+    # docs/specs/2026-12-10-auto-setup.md 決めた方針「設定の決まりの置き場所」: settings.md defines them, the rest points at it.
+    # 「README と書き写しの確かめ」: only the three rules AC-12 has the README tell (place, order, connector) leave it out.
+    Rule("設定の置き場所", "settings.md", "置き場所",
+         (r"~/\.config/ip-auto/config\.md", r"~/\.config/ip-auto/<host>", r"`origin` の URL から", r"リポジトリの中には置かない"), readme=False),
+    Rule("設定ファイルの形", "settings.md", "ファイルの形",
+         (r"`# auto:task の設定`", r"`- <項目>: <値>`", r"書かない項目は、?次の段に任せ", r"`pick`・`notify`・", r"1行1項目")),
+    Rule("設定の優先順", "settings.md", "優先順",
+         (r"引数 > 環境変数", r"リポジトリごと(?:の設定)? > PC 全体", r"段をまたいで", r"最初に見つかった値", r"空の環境変数",
+          r"1つの段からまとめて取る", r"一番上の段から3つ", r"組が欠けている"),
+         readme=False),
+    Rule("設定の値の確かめ", "settings.md", "値の確かめ",
+         (r"知らない項目", r"同じ項目が2回|重複", r"形の崩れた行", r"\[A-Z_\]\[A-Z0-9_\]\*", r"1以上の整数", r"`squash`・`merge`・`rebase`",
+          r"知らない引数", r"同じ引数が2回", r"行の番号と項目の名前")),
+    # 決めた方針「値の確かめ」: what looks like a URL is defined once, for the values' check and for the lines auto:setup is shown
+    Rule("URL らしい値", "settings.md", "URL らしい値",
+         (r"`://` か `hooks\.slack\.com`", r"大文字小文字を区別しない", r"`pick` も", r"スキームの無い")),
+    # 決めた方針「Step 1 で分かる誤り」: when an error still lets the notice tell that the run stopped, in one place
+    Rule("誤りがあるときの通知", "settings.md", "誤りがあるときの通知",
+         (r"誤りの無い値", r"組を取った段とそれより上の段", r"値の無い項目も同じ範囲", r"すべての段を見る", r"組が欠けていれば決まらない", r"推し量って")),
+    # 決めた方針「設定を読むスクリプト」: the script runs the rules; settings.md says how to call it and read what it says
+    Rule("設定を読むスクリプト", "settings.md", "スクリプト",
+         (r"settings\.sh' --", r"`'\\''`", r"10 は設定の誤り", r"11 は jq", r"`既定` の `value` は `null`", r"`from` は `引数`", r"呼び方の誤りの 2",
+          r"`--draft <pc \| repo>` .*`--lines`|`--lines`.*`--draft")),
+    Rule("動かすアカウント", "prepare.md", "動かすアカウント",
+         (r"大文字小文字を区別せず", r"違えば環境の問題|環境の問題として、?その実行を終え")),
+    Rule("Webhook で送る", "notify.md", "Webhook",
+         (r"`slack-webhook-env` に書いた名前の環境変数", r"宛先と鍵を兼ね", r"`\{\"text\": ", r"`\"\$\{<", r"ワークスペースは確かめない",
+          r"標準入力から渡す", r"`~/\.curlrc`", r"`https://hooks\.slack\.com/services/`")),
+    Rule("コネクタで送る", "notify.md", "コネクタ",
+         (r"`Organization Name`", r"完全に同じ", r"claude\.ai のアカウントに結び付", r"ワークスペースの ID を返さず"), readme=False),
+    # what makes a notice's group usable, checked before sending; the callers point at it and say when they do it
+    Rule("使えるかの確かめ", "notify.md", "使えるかの確かめ",
+         (r"`slack-webhook-env` が組の中に無い", r"`slack-workspace` が組の中に無い", r"組織の名前が違う", r"確かめ直さず|読み直さない")),
+    # 決めた方針「通知の文の中の外の文」: one rule in notify.md, both ways of sending point at it
+    Rule("通知の文の中の外の文", "notify.md", "外の文",
+         (r"`&amp;`", r"`＜`", r"`<!channel>`", r"見せかけのリンク", r"`@`・`\[`")),
+    # a file for text from outside, never through the shell (PR, commit message, notice, the setup's draft)
+    Rule("一時ファイル", "github-pr.md", "一時ファイル",
+         (r"heredoc", r"ファイルを書くツール", r"`command rm", r"`mktemp` で作")),
 )
+SHARED = ("settings.md", "notify.md")  # the references auto:setup reads whole besides auto:task
 STOP_NAMES = ("人の判断が要る", "何を直すかが決まらない", "直しても収まらない", "PR とチケットが無人では続けられない")
 
 
@@ -281,8 +339,9 @@ class ReferenceTest(unittest.TestCase):
         self.assertEqual(missing, [], "references whose anchor is not there")
 
     def test_step_numbers_exist(self):
-        steps = {m.group(1): m.group(0) for m in re.finditer(r"(?m)^## Step (\d+) — .+$", SKILL)}
-        subs = set(re.findall(r"(?m)^### (\d+-\d+)\. ", SKILL))
+        """A step named with its skill (`auto:setup` の Step 6, `auto:task` は Step 1, SKILL.md の Step 1) is looked for in
+        that skill; a bare one in the document's own skill. settings.md and notify.md are read by both skills, so each of
+        their steps names its skill (a step after `・` takes the one before it)."""
         missing = []
         for name, text in TEXTS.items():
             fenced = False
@@ -291,17 +350,31 @@ class ReferenceTest(unittest.TestCase):
                     fenced = not fenced
                 if fenced:
                     continue  # commands and prompts: `[a-z0-9]` is not a step
-                bare = INLINE_CODE.sub("", line)
+                bare = INLINE_CODE.sub(lambda m: "\0" * len(m.group(0)), line)  # the line's positions kept
+                skill = None
                 for match in re.finditer(r"Step (\d+)(?: の (\d+(?:・\d+)*))?", bare):
+                    before = line[:match.start()]
+                    named = re.search(r"(`auto:(?:task|setup)`|SKILL\.md) [のは] $", before)
+                    if named:
+                        skill = named.group(1)
+                    elif not before.endswith("・"):
+                        skill = None
+                    if skill is None and name in SHARED:
+                        missing.append(f"{at(name, number)} Step {match.group(1)}: no skill named")
+                        continue
+                    setup = skill == "`auto:setup`" or (skill is None and name == "setup/SKILL.md")
+                    own = TEXTS["setup/SKILL.md"] if setup else SKILL
+                    steps = {m.group(1): m.group(0) for m in re.finditer(r"(?m)^## Step (\d+) — .+$", own)}
                     if match.group(1) not in steps:
                         missing.append(f"{at(name, number)} Step {match.group(1)}")
                         continue
                     if match.group(2):
-                        body = SKILL.split(steps[match.group(1)], 1)[1].split("\n## ", 1)[0]
+                        body = own.split(steps[match.group(1)], 1)[1].split("\n## ", 1)[0]
                         items = set(re.findall(r"(?m)^(\d+)\. ", body))
                         for item in match.group(2).split("・"):
                             if item not in items:
                                 missing.append(f"{at(name, number)} Step {match.group(1)} の {item}")
+                subs = set(re.findall(r"(?m)^### (\d+-\d+)\. ", SKILL))  # only auto:task has sub-steps
                 for match in re.finditer(r"(?<![\d-])(\d+-\d+)(?![\d-])", bare):
                     if match.group(1) not in subs and not re.match(r"\d+-\d+-", bare[match.start():]):
                         missing.append(f"{at(name, number)} {match.group(1)}")
@@ -327,6 +400,8 @@ class DefinitionTest(unittest.TestCase):
                 continue  # test_each_rule_has_one_anchor names it
             copies = []
             for name, text in TEXTS.items():
+                if name == "README" and not rule.readme:
+                    continue
                 for start, unit in units(text):
                     end = start + unit.count("\n")
                     if name == rule.where and first <= start and end <= last:
@@ -361,6 +436,26 @@ class DefinitionTest(unittest.TestCase):
                         missing.append(f"{at(name, number)} 「{condition}」 ({' / '.join(sorted(located(name, number)))})")
         self.assertEqual(missing, [], "places that stop with a condition its definition does not list")
 
+
+
+class EnvironmentListTest(unittest.TestCase):
+    def test_one_list_of_what_prints_the_environment(self):  # the agents of auto:task, review and review:loop's fixer: the same commands
+        lists = {}
+        for name, path in (("subagents.md", REFERENCES / "subagents.md"),
+                           ("review", ROOT / "plugins" / "review" / "skills" / "review" / "SKILL.md"),
+                           ("loop", ROOT / "plugins" / "review" / "skills" / "loop" / "SKILL.md")):
+            found = re.findall(r"環境変数の値を一覧や全体で出す操作をしない（例: ([^（）\n]+)）", path.read_text(encoding="utf-8"))
+            with self.subTest(where=name):
+                self.assertEqual(len(found), 1, "written once in each, as one sentence")
+            lists[name] = found[0] if found else None
+        self.assertEqual(len(set(lists.values())), 1, lists)
+        # the rule is what it does (prints the values, listed or whole), the examples only show it; they reach past bash's own
+        # (zsh's typeset, the NUL-separated env, tracing, the process's own environment read as a file or by ps)
+        examples = re.findall(r"`[^`]+`(?:/`[^`]+`)?|引数の無い `env`", lists["subagents.md"] or "")
+        for word in ("`printenv`", "`env -0`", "引数の無い `env`", "`set`", "`export`", "`export -p`", "`declare -p`/`-x`", "`typeset -p`/`-x`",
+                     "`compgen -e`", "`set -x`", "`set -o xtrace`", "`/proc/self/environ`", "`ps -E`", "`ps eww`"):
+            with self.subTest(word=word):
+                self.assertIn(word, examples)
 
 if __name__ == "__main__":
     unittest.main()

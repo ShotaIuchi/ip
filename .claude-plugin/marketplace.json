@@ -53,7 +53,7 @@
     {
       "name": "auto",
       "source": "./plugins/auto",
-      "description": "Pick your small tickets from a scheduled run and take them unattended to a merged PR, stopping only for decisions that are hard to change later"
+      "description": "Pick your small tickets from a scheduled run and take them unattended to a merged PR, stopping only for decisions that are hard to change later; set where it notifies and which accounts it uses, per machine and per repository"
     }
   ]
 }

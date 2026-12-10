@@ -160,12 +160,12 @@ class CodeReviewTargetTest(unittest.TestCase):
         codex = self.rows("**Codex: `review-agent` システムスキル**")
         self.assertIn("ブランチの差分なら、ベースブランチ `<ベースブランチ>` との差分", codex["空"])
         # base-branch mode reviews the current HEAD, so another HEAD goes as its own diff
-        self.assertIn("違えば `git diff '<BASE>..<HEAD>'` の差分（独自のレビュー指示として渡す）", codex["`branch BASE..HEAD`"])
+        self.assertIn("違えば `(<外す> git diff '<BASE>..<HEAD>')` の差分（独自のレビュー指示として渡す）", codex["`branch BASE..HEAD`"])
 
     def test_ranges_not_branch_names(self):
         rows = self.rows()
         self.assertIn("`<BASE>..<HEAD>`", rows["`branch BASE..HEAD`"])
-        self.assertIn("`<ref の sha>..HEAD`（sha は `git rev-parse --verify '<ref>^{commit}'` の出力）", rows["`since <ref>`"])
+        self.assertIn("`<ref の sha>..HEAD`（sha は `(<外す> git rev-parse --verify '<ref>^{commit}')` の出力）", rows["`since <ref>`"])
         for target, given in rows.items():
             with self.subTest(target=target):
                 self.assertNotIn("そのブランチ", given, "a detached HEAD has no branch to name")
@@ -197,6 +197,35 @@ class CodeReviewTargetTest(unittest.TestCase):
             self.assertNotIn("+3", committed)
             self.assertIn("+3", git("diff"))
             self.assertEqual(git("diff", "base"), git("diff", sha))
+
+
+class NamesToTakeOutTest(unittest.TestCase):
+    """review's Step 1 「外す環境変数」 (auto:task's 決めた方針「レビュアーにも外させる」): every reviewer that runs the repository's
+    code gets the line, and one that cannot be told it gets no review to do."""
+
+    LINE = "<Step 1 の「外す環境変数」の1行（名前が伝えられたときだけ）>"
+
+    def test_every_reviewer_gets_the_line(self):
+        standard = REVIEW.split("#### 正確性: 標準レビュー機能に任せる（使える場合）", 1)[1].split("\n#### ", 1)[0]
+        head = standard.split("\n\n", 2)[1]  # the section's first paragraph: the exception and where the line goes
+        for word in ("Step 1 の「外す環境変数」の名前が伝えられたら", "指示を渡せない Claude Code の `code-review`", "サブエージェントに任せられないときの `review-agent`",
+                     "正確性も自前の観点として回し", "`自前（外す環境変数のため）`", "Copilot の `code-review` とサブエージェント経由の `review-agent` に渡す指示には"):
+            with self.subTest(word=word):
+                self.assertIn(word, head)
+        agent = standard.split("サブエージェントに `$review-agent` でのレビューを任せる", 1)[1].split("\n", 1)[0]
+        self.assertIn(self.LINE, agent, "the subagent that runs review-agent")
+        copilot = standard.split("**GitHub Copilot CLI: `code-review` サブエージェント**", 1)[1]
+        self.assertIn(f"リポジトリのパスと、{self.LINE} を渡す", copilot)
+        # the prompts written out in full: the other AI's and the experts', once each
+        other = REVIEW.split("### 別の AI に渡す指示", 1)[1].split("\n### ", 1)[0]
+        experts = REVIEW.split("#### 自前の観点", 1)[1].split("\n### ", 1)[0]
+        for name, prompt in (("other AI", other), ("experts", experts)):
+            with self.subTest(prompt=name):
+                self.assertEqual(sum(block.count(self.LINE) for block in re.findall(r"```[^\n]*\n(.*?)```", prompt, re.S)), 1)
+        self.assertEqual(REVIEW.count(self.LINE), 4, "those four places, nowhere else")
+        # the report says why correctness was its own
+        report = next(line for line in REVIEW.splitlines() if line.startswith("**観点**: "))
+        self.assertIn("| 自前（外す環境変数のため） ", report)
 
 
 def repository_files() -> list[str]:

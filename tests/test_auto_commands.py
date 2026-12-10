@@ -1,10 +1,13 @@
-"""Runs every command of auto:task's documents as written (docs/specs/2026-12-04-auto-task.md, AC-34).
+"""Runs every command of auto:task's documents as written (docs/specs/2026-12-04-auto-task.md, AC-34; and
+docs/specs/2026-12-10-auto-setup.md, AC-4, AC-6, AC-11, AC-15, AC-16 and AC-17, for the settings, the notices and the setup's writes).
 
 The commands are taken out of the documents: every line of every ```bash block, and every inline code span that is a whole
-command (it starts with `gh `, `git ` or `jq ` and holds a `'`, a `<placeholder>` or a `--jq`; `gh pr` or `git status` name
-a tool and are not taken). The documents are SKILL.md and every file of its references/ (github-pr.md, checks.md, git.md,
-git-history.md and prepare.md hold the blocks; SKILL.md and subagents.md hold commands only inline), and the tracker's
-github-rest.md, the unattended GitHub reference auto:task's tracker calls go through. Each command is keyed by its file and
+command (it starts with `gh `, `git `, `jq ` or `cd ` and holds a `'`, a `<placeholder>` or a `--jq`, or is a git in the
+subshell that takes the Webhook's variables out and holds a `'`; `gh pr` or `git status` name a tool and are not taken).
+The documents are SKILL.md and every file of its references/ (github-pr.md, checks.md, git.md,
+git-history.md, prepare.md, settings.md and notify.md hold the blocks; SKILL.md and subagents.md hold commands only inline),
+the setup skill's SKILL.md (it writes the settings files), and the tracker's github-rest.md, the unattended GitHub reference
+auto:task's tracker calls go through. Each command is keyed by its file and
 its exact text with the placeholders, never by its position, so the prose around it can change freely. A run fills the
 placeholders from a table (one left over fails, a list such as `'<パス>' '<パス>'` is written out for the paths at hand)
 and runs the line through `bash -c` as written:
@@ -19,27 +22,36 @@ and runs the line through `bash -c` as written:
   the `--jq` program applied to each page, printed like gh prints into a pipe: strings raw, other values compact JSON),
   serves the file text for the raw accept header, and records every call for the tests to assert (each test has its own
   fixtures and record, named by FAKE_GH_ROUTES and FAKE_GH_LOG);
-- jq one-liners on prepared values.
+- jq one-liners on prepared values;
+- settings.md's call of the script that reads the settings (the script itself, run through `bash` as the call says, also
+  through macOS's /bin/bash 3.2) under a temporary HOME with settings files made for each test (and ones that cannot be
+  read); the Webhook, through bash and through a bare zsh, by curl to an HTTPS receiver on this machine that stands in for
+  hooks.slack.com and whose URL only the environment variable holds (a recorder of curl's arguments first on PATH, a
+  `.curlrc` in HOME that must not be read, and only the environment sending needs); and the setup's writes under an open
+  umask and with the person's aliases (`cp -i`) defined.
 What each run asserts comes from the prose around the command: which items a `select` keeps and which it drops (the
 fixtures hold both), what a `// []` gives when the field is there and when it is not, which marks must be equal, what is
 pushed, fetched or removed. CommandListTest fails while a command of the documents has no run (or a run names a command
 the documents no longer have), so a command whose text changes fails until its run is updated. EXEMPT lists the commands
 that cannot run, each with its reason; it is empty: the form `git -C '<作業場所>' <サブコマンド>` of subagents.md runs with
-real subcommands, and `(cd '<作業場所>' && <依存を入れるコマンド>)` with a harmless command. A class or test whose tool is
+real subcommands, and git.md's install with a harmless command. A class or test whose tool is
 missing is skipped with that tool's name.
 """
 
 from __future__ import annotations
 
 import functools
+import http.server
 import json
 import os
 import re
 import shlex
 import shutil
+import ssl
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 import urllib.parse
@@ -52,7 +64,9 @@ ROOT = Path(__file__).resolve().parent.parent
 TASK = ROOT / "plugins" / "auto" / "skills" / "task"
 REFERENCES = TASK / "references"
 TRACKER_REST = ROOT / "plugins" / "tracker" / "skills" / "issue" / "references" / "github-rest.md"
-DOCUMENTS = {"SKILL.md": TASK / "SKILL.md", **{path.name: path for path in sorted(REFERENCES.glob("*.md"))}, TRACKER_REST.name: TRACKER_REST}
+SETUP = ROOT / "plugins" / "auto" / "skills" / "setup" / "SKILL.md"
+DOCUMENTS = {"SKILL.md": TASK / "SKILL.md", **{path.name: path for path in sorted(REFERENCES.glob("*.md"))}, TRACKER_REST.name: TRACKER_REST,
+             "setup/SKILL.md": SETUP}
 FENCE = re.compile(r"^[ \t]*```([^\n]*)\n(.*?)^[ \t]*```[ \t]*$", re.S | re.M)
 # a placeholder left after filling: `<` and a letter (`<!-- auto:task ` in a jq string is not one)
 LEFT_OVER = re.compile(r"<[^\s<>!\"'][^<>\"']*>")
@@ -60,7 +74,10 @@ LEFT_OVER = re.compile(r"<[^\s<>!\"'][^<>\"']*>")
 
 def commands_in(text: str) -> list[str]:
     """Every line of every ```bash block (a `\\` line end joins the next line, as bash joins it), then every inline code
-    span that is a whole command: it starts with `gh `, `git ` or `jq ` and holds a `'`, a `<placeholder>` or a `--jq`."""
+    span that is a whole command: it starts with `gh `, `git ` or `jq ` (also as `env HOME=/dev/null jq `, the form notify.md's
+    「Webhook」 gives every jq) or with `cd ` (the one line subagents.md gives the agents), and holds a `'`, a `<placeholder>` or
+    a `--jq`; or it is a git in the subshell that takes the Webhook's variables out (`(unset <外す名前の並び> && git `) and holds
+    a `'` (`(unset <外す名前の並び> && git …)` names the form and is not taken)."""
     found = []
     for match in FENCE.finditer(text):
         if match.group(1).strip() == "bash":
@@ -68,7 +85,9 @@ def commands_in(text: str) -> list[str]:
             found += [line.strip() for line in joined.splitlines() if line.strip()]
     prose = FENCE.sub(lambda match: "" if match.group(1).strip() == "bash" else match.group(0), text)
     for span in re.findall(r"`([^`\n]+)`", prose):
-        if re.match(r"(gh|git|jq) ", span) and ("'" in span or re.search(r"<[^<>\s]", span) or " --jq " in span):
+        if re.match(r"\(unset <外す名前の並び> && git ", span) and "'" in span:  # a git run with the Webhook's variables taken out
+            found.append(span)
+        elif re.match(r"(gh|git|(env HOME=/dev/null )?jq|cd) ", span) and ("'" in span or re.search(r"<[^<>\s]", span) or " --jq " in span):
             found.append(span)
     return found
 
@@ -79,10 +98,10 @@ COLLECTED: dict[tuple[str, str], None] = {(name, command): None for name, path i
 # The commands, by file and exact text. A text here that a document no longer has fails CommandListTest.
 # SKILL.md
 SKILL_REPO = ('SKILL.md', 'gh api repos/<owner>/<repo>')
-SKILL_LS_CLAUDE = ('SKILL.md', "git ls-remote origin 'refs/heads/claude/*'")
-SKILL_LS_KEY = ('SKILL.md', "git ls-remote origin 'refs/heads/claude/<ブランチ名のキー>--*'")
+SKILL_LS_CLAUDE = ('SKILL.md', "(unset <外す名前の並び> && git ls-remote origin 'refs/heads/claude/*')")
+SKILL_LS_KEY = ('SKILL.md', "(unset <外す名前の並び> && git ls-remote origin 'refs/heads/claude/<ブランチ名のキー>--*')")
 SKILL_MERGE_BASE = ('SKILL.md', "git -C '<作業場所>' merge-base 'origin/<ベース>' HEAD")
-SKILL_LOG = ('SKILL.md', "git -C '<作業場所>' log")
+SKILL_LOG = ('SKILL.md', "git -C '<作業場所>' log --no-show-signature --format='%H%n%B'")
 # checks.md
 CHECKS_ACTIVITY = ('checks.md', "gh api -X GET 'repos/<owner>/<repo>/activity' --paginate -F per_page=100 -f ref='refs/heads/<PR のブランチ>' --jq '.[] | {activity_type, before, after, timestamp, actor: .actor.login}'")
 CHECKS_WORKFLOWS = ('checks.md', 'gh api -X GET \'repos/<owner>/<repo>/contents/.github/workflows\' -f ref=\'<head の sha | ベースの先頭の sha>\' --jq \'.[] | select(.type == "file") | .path\'')
@@ -91,35 +110,35 @@ CHECKS_PROTECTION = ('checks.md', "gh api 'repos/<owner>/<repo>/branches/<URL �
 CHECKS_RULES = ('checks.md', 'gh api \'repos/<owner>/<repo>/rules/branches/<URL エンコードしたベース>\' --jq \'[.[] | select(.type == "required_status_checks") | .parameters.required_status_checks[].context]\'')
 CHECKS_RUNS = ('checks.md', "gh api -X GET 'repos/<owner>/<repo>/actions/runs' --paginate -F per_page=100 -f head_sha='<比べるコミットの sha>' --jq '.workflow_runs[] | {check_suite_id, event, path}'")
 CHECKS_BASE_SHA = ('checks.md', "git rev-parse 'origin/<ベース>'")
-CHECKS_PARENT_SHA = ('checks.md', "git rev-parse '<head の sha>^1'")
+CHECKS_PARENT_SHA = ('checks.md', "(unset <外す名前の並び> && git rev-parse '<head の sha>^1')")
 CHECKS_RUN_OUTPUT = ('checks.md', "gh api 'repos/<owner>/<repo>/check-runs/<id>' --jq .output")
 CHECKS_JOB_LOGS = ('checks.md', "gh api 'repos/<owner>/<repo>/actions/jobs/<id>/logs'")
 # git-history.md
-HISTORY_LS_CLAUDE = ('git-history.md', "git ls-remote origin 'refs/heads/claude/*'")
-HISTORY_TRAILERS = ('git-history.md', "git log --format='%H %(trailers:key=Auto-Task,valueonly,separator=%x2C)' 'origin/<既定のブランチ>..origin/<ブランチ>'")
-HISTORY_APPROVED_IS_ANCESTOR = ('git-history.md', "git merge-base --is-ancestor '<承認の commit_id>' '<head の sha>'")
-HISTORY_AFTER_APPROVAL = ('git-history.md', "git rev-list --parents '<承認の commit_id>..<head の sha>' --not 'origin/<ベース>'")
+HISTORY_LS_CLAUDE = ('git-history.md', "(unset <外す名前の並び> && git ls-remote origin 'refs/heads/claude/*')")
+HISTORY_TRAILERS = ('git-history.md', "git log --no-show-signature --format='%H %(trailers:key=Auto-Task,valueonly,separator=%x2C)' 'origin/<既定のブランチ>..origin/<ブランチ>'")
+HISTORY_APPROVED_IS_ANCESTOR = ('git-history.md', "(unset <外す名前の並び> && git merge-base --is-ancestor '<承認の commit_id>' '<head の sha>')")
+HISTORY_AFTER_APPROVAL = ('git-history.md', "(unset <外す名前の並び> && git rev-list --parents '<承認の commit_id>..<head の sha>' --not 'origin/<ベース>')")
 HISTORY_PARENT_ON_BASE = ('git-history.md', "git merge-base --is-ancestor '<親>' 'origin/<ベース>'")
-HISTORY_MERGE_TREE = ('git-history.md', "git merge-tree --write-tree '<親1>' '<親2>'")
-HISTORY_TREE = ('git-history.md', "git rev-parse '<コミット>^{tree}'")
+HISTORY_MERGE_TREE = ('git-history.md', "(unset <外す名前の並び> && git merge-tree --write-tree '<親1>' '<親2>')")
+HISTORY_TREE = ('git-history.md', "(unset <外す名前の並び> && git rev-parse '<コミット>^{tree}')")
 # git.md
 GIT_KEY = ('git.md', "printf '%s' '<キー>' | LC_ALL=C tr 'A-Z' 'a-z' | LC_ALL=C sed -E 's/[^a-z0-9]+/-/g; s/^-//; s/-$//'")
-GIT_FORM = ('git.md', "printf '%s' '<ブランチ名>' | grep -Ezqx 'claude/[a-z0-9]+(-[a-z0-9]+)*--[a-z0-9]+(-[a-z0-9]+)*'")
+GIT_FORM = ('git.md', "printf '%s' '<ブランチ名>' | env -u GREP_OPTIONS LC_ALL=C grep -Ezqx 'claude/[a-z0-9]+(-[a-z0-9]+)*--[a-z0-9]+(-[a-z0-9]+)*'")
 GIT_MKTEMP = ('git.md', 'mktemp -d "${TMPDIR:-/tmp}/auto-task.XXXXXX"')
-GIT_WORKTREE_ADD = ('git.md', "git worktree add --detach '<作業場所>' 'origin/<既定のブランチ | PR のブランチ | PR の無いブランチ>'")
+GIT_WORKTREE_ADD = ('git.md', "(unset <外す名前の並び> && git worktree add --detach '<作業場所>' 'origin/<既定のブランチ | PR のブランチ | PR の無いブランチ>')")
 GIT_TOPLEVEL = ('git.md', "git -C '<作業場所>' rev-parse --show-toplevel")
-GIT_INSTALL = ('git.md', "(cd '<作業場所>' && <依存を入れるコマンド>)")
-GIT_PUSH = ('git.md', "git -C '<作業場所>' push origin 'HEAD:refs/heads/<claude/<キー>--<短い名前> | PR のブランチ | PR の無いブランチ>'")
-GIT_WORKTREE_REMOVE = ('git.md', "git worktree remove --force '<作業場所>'")
-GIT_MARK_GIVEN = ('git.md', "git --literal-pathspecs -C '<作業場所>' -c core.quotePath=false ls-files --others --exclude-standard -z -- '<パス>' '<パス>' | git -C '<作業場所>' hash-object --stdin")
-GIT_MARK_EXACT = ('git.md', "git -C '<作業場所>' -c core.quotePath=false ls-files --others --exclude-standard -z -- ':(literal)<パス>' ':(exclude,literal)<パス>/' ':(literal)<パス>' ':(exclude,literal)<パス>/' | git -C '<作業場所>' hash-object --stdin")
-GIT_MARK_NEW = ('git.md', "git -C '<作業場所>' -c core.quotePath=false ls-files --others --exclude-standard -z -- ':(literal)<パス>' ':(exclude,literal)<パス>/' ':(literal)<パス>' ':(exclude,literal)<パス>/' | git --literal-pathspecs -C '<作業場所>' add -N --pathspec-from-file=- --pathspec-file-nul")
-GIT_REVIEWED_MARK = ('git.md', "git -C '<作業場所>' diff --no-ext-diff --no-color --no-renames --full-index --src-prefix=a/ --dst-prefix=b/ '<分岐点>' | git -C '<作業場所>' hash-object --stdin")
-GIT_STAGE = ('git.md', "git -C '<作業場所>' add -u")
-GIT_COMMIT = ('git.md', "git -C '<作業場所>' commit -F '<メッセージのファイル>'")
-GIT_COMMITTED_MARK = ('git.md', "git -C '<作業場所>' diff --no-ext-diff --no-color --no-renames --full-index --src-prefix=a/ --dst-prefix=b/ '<分岐点>' HEAD | git -C '<作業場所>' hash-object --stdin")
-GIT_CHECK_REF_FORMAT = ('git.md', "git check-ref-format --branch '<名前>'")
-GIT_ENCODE = ('git.md', "jq -rn --arg v '<名前>' '$v|@uri'")
+GIT_INSTALL = ('git.md', "(cd '<作業場所>' && unset <外す名前の並び> && <依存を入れるコマンド>)")
+GIT_PUSH = ('git.md', "(unset <外す名前の並び> && git -C '<作業場所>' push origin 'HEAD:refs/heads/<claude/<キー>--<短い名前> | PR のブランチ | PR の無いブランチ>')")
+GIT_WORKTREE_REMOVE = ('git.md', "(unset <外す名前の並び> && git worktree remove --force '<作業場所>')")
+GIT_MARK_GIVEN = ('git.md', "(unset <外す名前の並び> && git --literal-pathspecs -C '<作業場所>' -c core.quotePath=false ls-files --others --exclude-standard -z -- '<パス>' '<パス>' | git -C '<作業場所>' hash-object --stdin)")
+GIT_MARK_EXACT = ('git.md', "(unset <外す名前の並び> && git -C '<作業場所>' -c core.quotePath=false ls-files --others --exclude-standard -z -- ':(literal)<パス>' ':(exclude,literal)<パス>/' ':(literal)<パス>' ':(exclude,literal)<パス>/' | git -C '<作業場所>' hash-object --stdin)")
+GIT_MARK_NEW = ('git.md', "(unset <外す名前の並び> && git -C '<作業場所>' -c core.quotePath=false ls-files --others --exclude-standard -z -- ':(literal)<パス>' ':(exclude,literal)<パス>/' ':(literal)<パス>' ':(exclude,literal)<パス>/' | git --literal-pathspecs -C '<作業場所>' add -N --pathspec-from-file=- --pathspec-file-nul)")
+GIT_REVIEWED_MARK = ('git.md', "(unset <外す名前の並び> && git -C '<作業場所>' diff --no-ext-diff --no-textconv --no-color --no-renames --full-index --src-prefix=a/ --dst-prefix=b/ '<分岐点>' | git -C '<作業場所>' hash-object --stdin)")
+GIT_STAGE = ('git.md', "(unset <外す名前の並び> && git -C '<作業場所>' add -u)")
+GIT_COMMIT = ('git.md', "(unset <外す名前の並び> && git -C '<作業場所>' commit -F '<メッセージのファイル>')")
+GIT_COMMITTED_MARK = ('git.md', "(unset <外す名前の並び> && git -C '<作業場所>' diff --no-ext-diff --no-textconv --no-color --no-renames --full-index --src-prefix=a/ --dst-prefix=b/ '<分岐点>' HEAD | git -C '<作業場所>' hash-object --stdin)")
+GIT_CHECK_REF_FORMAT = ('git.md', "(unset <外す名前の並び> && git check-ref-format --branch '<名前>')")
+GIT_ENCODE = ('git.md', "env HOME=/dev/null jq -rn --arg v '<名前>' '$v|@uri'")
 # github-pr.md
 PR_REPO = ('github-pr.md', "gh api 'repos/<owner>/<repo>' --jq '{full_name, default_branch, allow_squash_merge, allow_merge_commit, allow_rebase_merge}'")
 PR_FIND_OPEN = ('github-pr.md', 'gh api -X GET \'repos/<owner>/<repo>/pulls\' --paginate -f state=open -F per_page=100 --jq \'.[] | select(.user.login == "<自分>" and (.head.ref | startswith("claude/")) and ((.body // "") | contains("<!-- auto:task "))) | {number, head: .head.ref, body, html_url, labels: [.labels[].name]}\'')
@@ -127,7 +146,7 @@ PR_FIND_CLOSED = ('github-pr.md', 'gh api -X GET \'repos/<owner>/<repo>/issues\'
 PR_FIND_BRANCH = ('github-pr.md', "gh api -X GET 'repos/<owner>/<repo>/pulls' -f head='<owner>:<ブランチ>' -f state=all --jq '.[] | {number, state, author: .user.login, body}'")
 PR_READ = ('github-pr.md', "gh api 'repos/<owner>/<repo>/pulls/<N>' --jq '{number, author: .user.login, head: .head.ref, body, html_url, state, merged_at, closed_at, labels: [.labels[].name]}'")
 PR_CREATE = ('github-pr.md', "gh api -X POST 'repos/<owner>/<repo>/pulls' -F title=@'<タイトルのファイル>' -f head='claude/<キー>--<短い名前>' -f base='<既定のブランチ>' -F body=@'<本文のファイル>' -F draft=false --jq '{number, html_url, author: .user.login}'")
-PR_BODY_GET = ('github-pr.md', "gh api 'repos/<owner>/<repo>/pulls/<N>' | jq -j '.body // \"\"' > '<本文のファイル>'")
+PR_BODY_GET = ('github-pr.md', "gh api 'repos/<owner>/<repo>/pulls/<N>' | env HOME=/dev/null jq -j '.body // \"\"' >| '<本文のファイル>'")
 PR_BODY_PATCH = ('github-pr.md', "gh api -X PATCH 'repos/<owner>/<repo>/pulls/<N>' -F body=@'<本文のファイル>'")
 PR_STATE = ('github-pr.md', "gh api 'repos/<owner>/<repo>/pulls/<N>' --jq '{state, merged, merged_at, closed_at, mergeable, mergeable_state, head_sha: .head.sha, head: .head.ref, base: .base.ref, requested_reviewers: [.requested_reviewers[].login], requested_teams: [.requested_teams[].slug]}'")
 PR_CHECK_RUNS = ('github-pr.md', "gh api -X GET 'repos/<owner>/<repo>/commits/<head の sha>/check-runs' --paginate -F per_page=100 --jq '.check_runs[] | {id, name, status, conclusion, started_at, completed_at, html_url, app: .app.slug, suite: .check_suite.id}'")
@@ -147,17 +166,18 @@ PR_MERGE = ('github-pr.md', "gh api -X PUT 'repos/<owner>/<repo>/pulls/<N>/merge
 PR_ME = ('github-pr.md', 'gh api user --jq .login')
 # prepare.md
 PREPARE_IS_SHALLOW = ('prepare.md', 'git rev-parse --is-shallow-repository')
-PREPARE_FETCH = ('prepare.md', "git fetch origin '+refs/heads/*:refs/remotes/origin/*'")
-PREPARE_UNSHALLOW = ('prepare.md', "git fetch --unshallow origin '+refs/heads/*:refs/remotes/origin/*'")
+PREPARE_FETCH = ('prepare.md', "(unset <外す名前の並び> && git fetch origin '+refs/heads/*:refs/remotes/origin/*')")
+PREPARE_UNSHALLOW = ('prepare.md', "(unset <外す名前の並び> && git fetch --unshallow origin '+refs/heads/*:refs/remotes/origin/*')")
 PREPARE_TOPLEVEL = ('prepare.md', 'git rev-parse --show-toplevel')
-PREPARE_FINGERPRINT = ('prepare.md', "git rev-parse HEAD; git --no-optional-locks status --porcelain=v1 -z | git hash-object --stdin; git diff --no-ext-diff --no-textconv --no-color --binary HEAD | git hash-object --stdin; git -c core.quotePath=false ls-files --others --exclude-standard -z -- ':/' | xargs -0 git hash-object -- | git hash-object --stdin")
-PREPARE_WORKTREES = ('prepare.md', 'git worktree list --porcelain')
+PREPARE_FINGERPRINT = ('prepare.md', "(unset <外す名前の並び> && { git rev-parse HEAD; git --no-optional-locks status --porcelain=v1 -z | git hash-object --stdin; git diff --no-ext-diff --no-textconv --no-color --binary HEAD | git hash-object --stdin; git -c core.quotePath=false ls-files --others --exclude-standard -z -- ':/' | xargs -0 git hash-object -- | git hash-object --stdin; })")
+PREPARE_WORKTREES = ('prepare.md', '(unset <外す名前の並び> && git worktree list --porcelain)')
 PREPARE_FIND_OLD = ('prepare.md', "find '<パス>' -maxdepth 0 -mmin +1440")
-PREPARE_REMOVE = ('prepare.md', "git worktree remove --force '<パス>'")
+PREPARE_REMOVE = ('prepare.md', "(unset <外す名前の並び> && git worktree remove --force '<パス>')")
 PREPARE_REPO = ('prepare.md', 'gh api repos/<owner>/<repo>')
 PREPARE_ME = ('prepare.md', 'gh api user --jq .login')
 # subagents.md
-SUBAGENTS_GIT_FORM = ('subagents.md', "git -C '<作業場所>' <サブコマンド>")
+SUBAGENTS_GIT_FORM = ('subagents.md', "cd '<作業場所>' && unset <外す名前の並び> && git -C '<作業場所>' <サブコマンド>")
+SUBAGENTS_LINE = ('subagents.md', "cd '<作業場所>' && unset <外す名前の並び> && <コマンド>")
 # github-rest.md (tracker)
 REST_SEARCH = ('github-rest.md', "gh api --hostname '<host>' -X GET 'repos/<owner>/<repo>/issues' -f state='<open | closed | all>' -f sort='<updated | created>' -f direction='<desc | asc>' -F per_page=100 -F page=<N> --jq '{count: length, issues: [.[] | select(.pull_request | not) | {number, title, state, labels: [.labels[].name], assignees: [.assignees[].login], created_at, updated_at, html_url}]}'")
 REST_VIEW = ('github-rest.md', "gh api --hostname '<host>' 'repos/<owner>/<repo>/issues/<N>' --jq '{id, number, title, body, author: .user.login, author_type: .user.type, author_app: .performed_via_github_app.slug, state, state_reason, labels: [.labels[].name], assignees: [.assignees[].login], updated_at, html_url}'")
@@ -170,6 +190,19 @@ REST_CLOSE = ('github-rest.md', "gh api --hostname '<host>' -X PATCH 'repos/<own
 REST_REOPEN = ('github-rest.md', "gh api --hostname '<host>' -X PATCH 'repos/<owner>/<repo>/issues/<N>' -f state=open")
 REST_CONNECTION = ('github-rest.md', "gh api --hostname '<host>' 'repos/<owner>/<repo>' --jq .full_name")
 REST_ENCODE = ('github-rest.md', "jq -rn --arg v '<ラベル>' '$v|@uri'")
+# settings.md: the call of the script that reads the settings (the rules run in the script, not in the document)
+SETTINGS_CALL = ('settings.md', "bash -p '<このスキルのディレクトリ>/scripts/settings.sh' -- '<引数の名前>' '<引数の値>'")
+SETTINGS_SCRIPT = TASK / "scripts" / "settings.sh"
+# notify.md
+NOTIFY_BODY = ('notify.md', r"""env HOME=/dev/null jq -nc --rawfile text '<通知の文のファイル>' '{text: ($text | rtrimstr("\n") | gsub("&"; "&amp;") | gsub("<"; "&lt;") | gsub(">"; "&gt;"))}' >| '<本文のファイル>'""")
+NOTIFY_SEND = ('notify.md', r"""printf '%s' "${<環境変数の名前>:-}" | env -u GREP_OPTIONS LC_ALL=C grep -Ezqx 'https://hooks\.slack\.com/services/[A-Za-z0-9]+/[A-Za-z0-9]+/[A-Za-z0-9]+' && printf 'url = "%s"\n' "${<環境変数の名前>:?}" | command curl -q -K - --proto '=https' -sS --fail --connect-timeout 10 --max-time 20 --retry 3 --retry-connrefused --retry-max-time 60 -o /dev/null -w '%{http_code}\n' -H 'Content-Type: application/json' --data-binary @'<本文のファイル>'""")
+NOTIFY_CONNECTOR = ('notify.md', r"""env HOME=/dev/null jq -rn --rawfile text '<通知の文のファイル>' '$text | rtrimstr("\n") | gsub("<"; "＜") | gsub(">"; "＞") | gsub("@"; "＠") | gsub("\\["; "［") | gsub("]"; "］")'""")
+# setup/SKILL.md
+SETUP_RENAME = ('setup/SKILL.md', r"""[ ! -L '<今の名前>' ] && [ ! -e '<今の名前>.auto-setup' ] && [ ! -L '<今の名前>.auto-setup' ] && { [ ! -e '<小文字の名前>' ] || [ '<今の名前>' -ef '<小文字の名前>' ]; } && command mv -- '<今の名前>' '<今の名前>.auto-setup' && { { [ ! -e '<小文字の名前>' ] && [ ! -L '<小文字の名前>' ] && command mv -- '<今の名前>.auto-setup' '<小文字の名前>'; } || { [ ! -e '<今の名前>' ] && [ ! -L '<今の名前>' ] && command mv -- '<今の名前>.auto-setup' '<今の名前>'; false; }; }""")
+SETUP_WRITE = ('setup/SKILL.md', r"""(umask 077 && set -o noclobber && command mkdir -p "$(command dirname -- '<書く先のパス>')" && : > '<書く先のパス>.auto-setup' && { { command cat -- '<下書きのファイル>' >| '<書く先のパス>.auto-setup' && [ ! -e '<書く先のパス>' ] && [ ! -L '<書く先のパス>' ] && command ln -- '<書く先のパス>.auto-setup' '<書く先のパス>' && command rm -f -- '<書く先のパス>.auto-setup'; } || { command rm -f -- '<書く先のパス>.auto-setup'; false; }; } && command rm -f -- '<下書きのファイル>')""")
+SETUP_UPDATE = ('setup/SKILL.md', r"""(umask 077 && set -o noclobber && : > '<書く先のパス>.auto-setup' && { { command cp -p -- '<書く先のパス>' '<書く先のパス>.auto-setup' && command cat -- '<下書きのファイル>' >| '<書く先のパス>.auto-setup' && [ ! -L '<書く先のパス>' ] && [ "$(command cksum < '<書く先のパス>')" = '<指紋>' ] && command mv -f -- '<書く先のパス>.auto-setup' '<書く先のパス>'; } || { command rm -f -- '<書く先のパス>.auto-setup'; false; }; } && command rm -f -- '<下書きのファイル>')""")
+
+SETUP_IN_PLACE = ('setup/SKILL.md', r"""(umask 077 && set -o noclobber && { [ -w '<書く先のパス>' ] || { printf 'auto:setup: 書く先に書く権限が無い: %s\n' '<書く先のパス>' >&2; false; }; } && : > '<書く先のパス>.auto-setup' && { { command cat -- '<下書きのファイル>' >| '<書く先のパス>.auto-setup' && [ ! -L '<書く先のパス>' ] && : > '<書く先のパス>.auto-setup-old' && { { command cp -p -- '<書く先のパス>' '<書く先のパス>.auto-setup-old' && [ "$(command cksum < '<書く先のパス>.auto-setup-old')" = '<指紋>' ]; } || { command rm -f -- '<書く先のパス>.auto-setup-old'; false; }; } && { command cat -- '<書く先のパス>.auto-setup' >| '<書く先のパス>' || { { [ "$(command cksum < '<書く先のパス>')" = '<指紋>' ] || command cat -- '<書く先のパス>.auto-setup-old' >| '<書く先のパス>' || [ "$(command cksum < '<書く先のパス>')" = '<指紋>' ] || { printf 'auto:setup: 書き換えにも、戻すのにも失敗した。前の中身: %s\n' '<書く先のパス>.auto-setup-old' >&2; false; }; } && command rm -f -- '<書く先のパス>.auto-setup-old'; false; }; } && command rm -f -- '<書く先のパス>.auto-setup-old' '<書く先のパス>.auto-setup'; } || { command rm -f -- '<書く先のパス>.auto-setup'; false; }; } && command rm -f -- '<下書きのファイル>')""")
 
 # Commands no test runs, each with the reason it cannot run. Keep it to what truly cannot.
 EXEMPT: dict[tuple[str, str], str] = {}
@@ -440,13 +473,21 @@ class DocCase(unittest.TestCase):
         self.assertEqual(shutil.which("gh", path=env["PATH"]), self.gh.path, "the real gh must never be reachable")
 
     def sh(self, key: tuple[str, str], table: dict[str, str] | None = None, *, cwd: str | None = None,
-           spans: dict[str, str] | None = None, ok: bool | None = True) -> subprocess.CompletedProcess:
+           spans: dict[str, str] | None = None, ok: bool | None = True, aliases: str | None = None,
+           shell: str = "bash") -> subprocess.CompletedProcess:
         """Run a command of a document as written, its placeholders filled, through bash. `ok` is whether it must succeed
-        (None: either)."""
+        (None: either). `aliases` are defined on a line of their own before it, as a person's shell has them (Claude Code's
+        shell keeps the person's aliases); stdin is then empty, so a command that asks would read no answer and not go on.
+        `shell="zsh"` runs it through a zsh with none of the person's start-up files (`zsh -f`), whose options are zsh's own:
+        EQUALS among them, which takes an unquoted word that starts with `=` for a command's path."""
         self.assertIn(key, COLLECTED, f"{key[0]} no longer has this command: {key[1]}")
         line = fill(key[1], table or {}, spans)
-        result = subprocess.run(["bash", "-c", line], cwd=cwd or self.root, env=self.env, capture_output=True, text=True,
-                                encoding="utf-8", errors="surrogateescape")
+        if shell == "zsh":
+            argv = ["zsh", "-f", "-c", line]
+        else:
+            argv = ["bash", "-c", line] if aliases is None else ["bash", "-O", "expand_aliases", "-c", f"{aliases}\n{line}"]
+        result = subprocess.run(argv, cwd=cwd or self.root, env=self.env, capture_output=True, text=True,
+                                encoding="utf-8", errors="surrogateescape", stdin=subprocess.DEVNULL, timeout=60)
         self._ran.add(key)
         if ok is not None:
             self.assertEqual(result.returncode == 0, ok, f"exit {result.returncode}: {line}\n{result.stderr}")
@@ -470,11 +511,12 @@ class CommandListTest(unittest.TestCase):
 
     def test_the_documents(self):  # the files the docstring names, under unique names, and the blocks where they are
         for name in ("SKILL.md", "github-pr.md", "checks.md", "git.md", "git-history.md", "prepare.md", "subagents.md", "state.md",
-                     "result.md", "github-rest.md"):
+                     "result.md", "settings.md", "notify.md", "github-rest.md", "setup/SKILL.md"):
             with self.subTest(name=name):
                 self.assertTrue(DOCUMENTS[name].is_file())
-        self.assertEqual(len(DOCUMENTS), len(list(REFERENCES.glob("*.md"))) + 2, "two documents share a name")
-        for name in ("github-pr.md", "checks.md", "git.md", "git-history.md", "prepare.md", "github-rest.md"):
+        self.assertEqual(len(DOCUMENTS), len(list(REFERENCES.glob("*.md"))) + 3, "two documents share a name")
+        for name in ("github-pr.md", "checks.md", "git.md", "git-history.md", "prepare.md", "settings.md", "notify.md", "github-rest.md",
+                     "setup/SKILL.md"):
             with self.subTest(blocks=name):
                 self.assertTrue(re.search(r"(?m)^```bash$", DOCUMENTS[name].read_text(encoding="utf-8")))
 
@@ -649,6 +691,11 @@ class GitHubPrTest(DocCase):
         self.gh.serve({f"GET {REPO}/pulls/8": {"json": {"number": 8, "body": None}}})
         self.sh(PR_BODY_GET, {**BASE, "N": "8", "本文のファイル": sq(path)})
         self.assertEqual(Path(path).read_text(encoding="utf-8"), "")
+        # github-pr.md 「一時ファイル」: the file mktemp made is there before the body goes in, and a shell of the person's with
+        # noclobber set still writes it (`>|`)
+        self.gh.serve({f"GET {REPO}/pulls/7": {"json": {"number": 7, "body": body}}})
+        self.sh(PR_BODY_GET, {**BASE, "N": "7", "本文のファイル": sq(path)}, aliases="set -o noclobber")
+        self.assertEqual(Path(path).read_text(encoding="utf-8"), body)
 
     @runs(PR_STATE)
     def test_state(self):  # 「PR の状態を見る」
@@ -1039,6 +1086,1903 @@ class TrackerRestTest(DocCase):
         self.assert_host()
 
 
+def posix_cksum(data: bytes) -> str:
+    """What POSIX `cksum` prints for `data` on its standard input (CRC-32 with the length after the bytes, and the length):
+    the fingerprint settings.md's 「出力」 gives an existing file, worked out here without the tool the script runs."""
+    crc = 0
+
+    def feed(byte: int) -> None:
+        nonlocal crc
+        crc ^= byte << 24
+        for _ in range(8):
+            crc = ((crc << 1) ^ 0x04C11DB7 if crc & 0x80000000 else crc << 1) & 0xFFFFFFFF
+
+    for byte in data:
+        feed(byte)
+    size = len(data)
+    while size:
+        feed(size & 0xFF)
+        size >>= 8
+    return f"{~crc & 0xFFFFFFFF} {len(data)}"
+
+
+def allowed(env: dict[str, str]) -> dict[str, str]:
+    """What a Webhook's sending sees of the environment: only what is listed here passes (a person's CURL_SSL_BACKEND, proxy,
+    CA or CURL_HOME settings would change how curl connects or what it reads); the tests add their own after it (the CA that
+    curl trusts, the variable that holds the URL)."""
+    return {key: value for key, value in env.items()
+            if key in ("PATH", "HOME", "XDG_CONFIG_HOME", "TMPDIR", "LANG") or key.startswith("LC_")}
+
+
+# the items of settings.md and the variable of each, in the order of SKILL.md's 「引数」 table (the script's rule for a
+# variable's name is checked against the table by running the script with the table's names)
+VARIABLES = {row.split("`")[1].split()[0][2:]: row.split("`")[3]
+             for row in (TASK / "SKILL.md").read_text(encoding="utf-8").splitlines() if row.startswith("| `--")}
+TASK_ITEMS = list(VARIABLES)
+GROUP = ["notify", "slack-workspace", "slack-webhook-env"]  # settings.md 「通知の組」, in the order of the items
+CALL_TAIL = " -- '<引数の名前>' '<引数の値>'"  # what the call has after the script's path: replaced by what a test gives
+# what the script says, as a test expects it (a path under HOME is shown with `~`)
+UNREADABLE = "読めない（壊れたリンク・読む権限が無い・ファイルでない）: "
+NOT_A_DIRECTORY = "ディレクトリとして開けない（壊れたリンク・ファイル・開く権限が無い）: "
+OTHERS = ("リポジトリごとの設定ファイル: origin から <host>/<owner>/<repo> を作れないのに ~/.config/ip-auto の下にリポジトリごとの設定ファイルがあり、"
+          "どれがこのリポジトリのものか決められない")
+UNSEARCHABLE = "リポジトリごとの設定ファイル: origin から <host>/<owner>/<repo> を作れず、~/.config/ip-auto の下を調べられない"
+CASED = "リポジトリごとの設定ファイル: 大文字小文字だけが違う設定ファイルがある（パスは小文字にする）: "
+UNCASED = "リポジトリごとの設定ファイル: 大文字小文字だけが違う設定ファイルがあるかを調べられない（開けないディレクトリがある）: "
+
+
+def missing(*found: str) -> str:
+    """The error of a group with no notify in its tier (settings.md 「通知の組」), naming the items found there and where."""
+    return f"通知の組が欠けている: {'・'.join(found)}があるのに、その段に notify が無い（組は1つの段にまとめて書く）"
+NO_NAME = "`webhook` で、URL を入れた環境変数の名前（`slack-webhook-env`）が通知の組の中に無い"
+NO_WORKSPACE = "`slack:…` で、送る先のワークスペースの名前（`slack-workspace`）が通知の組の中に無い"
+HOOK = "https://hooks.slack.com/services/T0AUTO/B0AUTO/n0tInTheOutput"  # an Incoming Webhook's form, for the settings' checks
+# git.md 「Webhook の環境変数を渡さない」: the names of settings.sh's `unset` (every tier's slack-webhook-env, the unused ones too),
+# each in single quotes; two of them, so that a command that takes out only the first would show
+UNSET_NAMES = ("SLACK_WEBHOOK_TEAM", "SLACK_WEBHOOK_PC")
+UNSET = {"外す名前の並び": " ".join(f"'{name}'" for name in UNSET_NAMES)}
+# settings.md 「値の形」: the names slack-webhook-env cannot hold, besides those that begin with BASH, ZSH, GIT_ and AUTO_TASK_
+# (test_auto_skill checks that settings.md lists the same ones)
+RESERVED_NAMES = ("PATH", "HOME", "IFS", "PWD", "OLDPWD", "PPID", "UID", "EUID", "GID", "EGID", "SHELLOPTS", "SSH_AUTH_SOCK",
+                  "ARGC", "HISTCMD", "LINENO", "TTYIDLE", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "XDG_CONFIG_HOME", "GNUPGHOME",
+                  "GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN")
+# 決めた方針「古い `--notify` の値」: 0.1.0's `me` and `<チャンネル>` are no value now; the error shows the new form, not the value
+OLD_NOTIFY = "（0.1.0 の `me`・`<チャンネル>` は `slack:me`・`slack:<チャンネル>` と書く）"
+OLD_NOTIFY_VALUES = ("me", "#dev", "email", "dev-team", "開発", "C0123ABCD")  # each one a right value with `slack:` before it
+UNDECIDED = "設定の誤りのため、通知の組が決まらない"  # `unusable` when the errors leave no group to send with
+
+
+def wrong_shape(where: str, item: str, value: str) -> str:
+    """The error for a value of the wrong form; a value of 0.1.0's --notify (`me`, a channel: `slack:` would make it right,
+    the ones listed here) gets the new form."""
+    return f"{where} の値の形が合わない" + (OLD_NOTIFY if item == "notify" and value in OLD_NOTIFY_VALUES else "")
+
+
+def group_of(found: dict[str, tuple]) -> dict[str, tuple]:
+    return {item: found[item] for item in GROUP}
+
+
+def tells_case(directory: str) -> bool:
+    """Whether the file system of `directory` tells names apart by case (Linux's do; macOS's, by default, does not)."""
+    probe = os.path.join(directory, "Case-Probe")
+    Path(probe).write_text("", encoding="utf-8")
+    try:
+        return not os.path.exists(os.path.join(directory, "case-probe"))
+    finally:
+        os.remove(probe)
+
+
+class SettingsRun(DocCase):
+    """settings.md's script, run the way settings.md calls it (through `bash -p`, from the repository's directory), in a temporary
+    repository under a temporary HOME; and what it says. No tests of its own. It sees only the environment a test gives it: the
+    tools' path, HOME, the temporary directory and the isolated git's settings (a person's GREP_OPTIONS, locale or AUTO_TASK_*
+    would change what it says; SettingsTest.test_the_persons_environment gives those on purpose)."""
+
+    def setUp(self):
+        super().setUp()
+        self.env = {key: value for key, value in self.env.items()
+                    if key in ("PATH", "HOME", "XDG_CONFIG_HOME", "TMPDIR") or key.startswith("GIT_")}
+        self.home = self.env["HOME"]
+        self.repo = os.path.join(self.root, "repo")
+        subprocess.run(["git", "init", "-q", self.repo], check=True, env=self.env)
+        self.origin(f"{URL}.git")
+        self.base = os.path.join(self.home, ".config", "ip-auto")
+        self.pc_file = os.path.join(self.base, "config.md")
+        self.repo_file = os.path.join(self.base, HOST, OWNER, f"{REPO_NAME}.md")
+
+    def origin(self, url: str | None) -> None:
+        subprocess.run(["git", "-C", self.repo, "remote", "remove", "origin"], env=self.env, capture_output=True)
+        if url is not None:
+            subprocess.run(["git", "-C", self.repo, "remote", "add", "origin", url], check=True, env=self.env)
+
+    def write(self, path: str, text: str) -> None:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        Path(path).write_text(text, encoding="utf-8")
+
+    def shown(self, path: str) -> str:
+        """A path as the script shows it: `~` for HOME."""
+        return "~" + path[len(self.home):]
+
+    def resolve(self, *args: tuple[str, str], options: tuple[str, ...] = (), ok: bool | None = True,
+                tail: str | None = None, bash: str = "bash", outside: dict[str, str] | None = None) -> subprocess.CompletedProcess:
+        """The script as settings.md calls it: after `--`, each argument given, its name with the `--` and its value, each in
+        single quotes; before it, the options auto:setup adds (already quoted). `tail` replaces all of that as it is;
+        `bash` is the bash that runs the script; `outside` is more environment for the script alone (`env` before it: the
+        shell that runs the call does not take it in, as Claude Code's shell has it already)."""
+        given = "".join(f" '{sq(name)}' '{sq(value)}'" for name, value in args)
+        spans = {CALL_TAIL: tail if tail is not None else "".join(f" {option}" for option in options) + " --" + given}
+        if bash != "bash" or outside:
+            before = "env " + "".join(f"{shlex.quote(f'{name}={value}')} " for name, value in outside.items()) if outside else ""
+            spans["bash -p '"] = f"{before}{shlex.quote(bash)} -p '"
+        return self.sh(SETTINGS_CALL, {"このスキルのディレクトリ": sq(str(TASK))}, spans=spans, cwd=self.repo, ok=ok)
+
+    def output(self, result: subprocess.CompletedProcess) -> dict:
+        self.assertEqual(result.stderr, "", "everything the script says is in its JSON")
+        return json.loads(result.stdout)
+
+    def values(self, result: subprocess.CompletedProcess, items: list[str] = TASK_ITEMS) -> dict[str, tuple]:
+        found = self.output(result)["values"]
+        self.assertEqual([row["item"] for row in found], items, "one row per item, in the table's order")
+        return {row["item"]: (row["from"], row["value"]) for row in found}
+
+    def errors(self, result: subprocess.CompletedProcess) -> list[str]:
+        # settings.md 「終了コード」: 10, a number jq does not use for its own failures (it used 5 before, which jq also exits with)
+        self.assertEqual(result.returncode, 10, "an error in the settings: exit 10, with the JSON")
+        return self.output(result)["errors"]
+
+
+@needs("bash", "git", "find", "cksum", "jq")
+class SettingsTest(SettingsRun):
+    """settings.md's 「スクリプト」 (docs/specs/2026-12-10-auto-setup.md AC-4, AC-15, AC-17). What it is given: the settings files
+    there (and ones that cannot be read), the environment and the arguments, and the options auto:setup adds. What it says: the
+    repository's path from `origin`, the files it read, where auto:setup writes and in what state that place is, the errors, the
+    values with where each came from, and why a notice cannot be sent."""
+
+    @runs(SETTINGS_CALL)
+    def test_the_repository_path(self):  # every form of origin's URL gives host/owner/repo, and nothing of the URL else
+        for url, expected in (
+            (f"https://{HOST}/{OWNER}/{REPO_NAME}.git", f"{HOST}/{OWNER}/{REPO_NAME}"),
+            (f"https://someone:t0ken-in-url@{HOST}/{OWNER}/{REPO_NAME}", f"{HOST}/{OWNER}/{REPO_NAME}"),
+            (f"git@{HOST}:{OWNER}/{REPO_NAME}.git", f"{HOST}/{OWNER}/{REPO_NAME}"),
+            (f"ssh://git@{HOST}:22/{OWNER}/{REPO_NAME}.git", f"{HOST}/{OWNER}/{REPO_NAME}"),
+            (f"https://{HOST}:8443/{OWNER}/{REPO_NAME}/", f"{HOST}/{OWNER}/{REPO_NAME}"),
+            (f"https://{HOST}/{OWNER}/.github.git", f"{HOST}/{OWNER}/.github"),
+            # an Enterprise Managed Users owner (`<名前>_<短い名前>`), and the 39 characters a login may have
+            (f"https://{HOST}/octo-cat_acme/{REPO_NAME}.git", f"{HOST}/octo-cat_acme/{REPO_NAME}"),
+            (f"https://{HOST}/{'a' * 39}/{REPO_NAME}", f"{HOST}/{'a' * 39}/{REPO_NAME}"),
+            # GitHub takes names without case, and ssh.github.com is its SSH on port 443: one path for every clone
+            ("https://GitHub.com/Octo/Hello-World.git", "github.com/octo/hello-world"),
+            ("git@github.com:OCTO/hello-world.GIT", "github.com/octo/hello-world"),
+            ("ssh://git@ssh.github.com:443/Octo/Hello-World.git", "github.com/octo/hello-world"),
+            ("git@ssh.github.com:octo/Hello-World.git", "github.com/octo/hello-world"),
+            # the forms with no host/owner/repo of their own give nothing: no path is made from them
+            (f"https://{HOST}/{'a' * 40}/{REPO_NAME}", None),
+            (f"https://{HOST}/_octo/{REPO_NAME}", None),
+            (f"https://{HOST}/octo_/{REPO_NAME}", None),
+            (f"http://local_proxy@127.0.0.1:41234/git/{OWNER}/{REPO_NAME}", None),
+            (f"/srv/git/{OWNER}/{REPO_NAME}.git", None),
+            (f"file:///{OWNER}/{REPO_NAME}", None),
+            (f"https://{HOST}/{OWNER}/..", None),
+            (f"https://{HOST}/{OWNER}/{REPO_NAME}/extra", None),
+            (None, None),
+        ):
+            with self.subTest(url=url):
+                self.origin(url)
+                result = self.resolve()
+                self.assertEqual(self.output(result)["repository"], expected)
+                self.assertNotIn("t0ken-in-url", result.stdout + result.stderr)
+                self.assertNotIn("someone", result.stdout + result.stderr)
+
+    @runs(SETTINGS_CALL)
+    def test_an_origin_of_more_lines(self):  # an origin set to more than one line (git config takes it) makes no path at all
+        self.write(self.repo_file, "# auto:task の設定\n- notify: webhook\n")
+        subprocess.run(["git", "-C", self.repo, "config", "remote.origin.url", f"{URL}\n{URL}-other"], check=True, env=self.env)
+        result = self.resolve(ok=False)
+        self.assertIsNone(self.output(result)["repository"], "each line has the form, but together they are no one repository")
+        self.assertEqual(self.errors(result), [OTHERS], "so a repository's file there is one that cannot be told whose")
+
+    @runs(SETTINGS_CALL)
+    def test_one_file_for_every_clone(self):  # the file auto:setup writes from one clone is the one every clone reads (Linux tells case)
+        self.write(os.path.join(self.base, "github.com", "octo", "hello-world.md"), "# auto:task の設定\n- max-new: 2\n")
+        for url in ("https://github.com/octo/hello-world", "https://GitHub.com/Octo/Hello-World.git", "git@github.com:OCTO/HELLO-WORLD.git",
+                    "ssh://git@ssh.github.com:443/Octo/Hello-World.git"):
+            with self.subTest(url=url):
+                self.origin(url)
+                result = self.resolve()
+                self.assertEqual(self.output(result)["read"], ["~/.config/ip-auto/github.com/octo/hello-world.md"])
+                self.assertEqual(self.values(result)["max-new"], ("リポジトリごと", "2"))
+
+    @runs(SETTINGS_CALL)
+    def test_a_file_named_in_other_case(self):  # 「置き場所」: macOS would read it and Linux would not, so it is an error on both
+        self.write(self.pc_file, "# auto:task の設定\n- notify: webhook\n- slack-webhook-env: PC_HOOK\n")
+        for parts in ((HOST, "Octo", f"{REPO_NAME}.md"), (HOST, OWNER, "Hello-World.md"), (HOST.upper(), OWNER, f"{REPO_NAME}.md"),
+                      (HOST, OWNER, f"{REPO_NAME}.MD")):
+            with self.subTest(parts=parts):
+                cased = os.path.join(self.base, *parts)
+                self.write(cased, "# auto:task の設定\n- notify: slack:dev\n- slack-workspace: Acme\n")
+                try:
+                    for options in ((), (f"--draft repo '{sq(cased)}'",)):  # auto:setup is told before it writes the lower-case one
+                        result = self.resolve(options=options, ok=False)
+                        self.assertEqual(self.errors(result), [CASED + self.shown(cased)])
+                        self.assertEqual(self.output(result)["read"], [self.shown(self.pc_file)], "not read, on either kind of file system")
+                        self.assertEqual(self.output(result)["values"], [], "nor the PC's Webhook used below it")
+                        # where auto:setup would write is that file on macOS: never "new", even with the draft in its place
+                        self.assertEqual(self.output(result)["files"]["repo"], {"path": self.repo_file, "state": "cased", "found": cased})
+                finally:
+                    shutil.rmtree(os.path.join(self.base, parts[0]))
+        # names that only begin alike, other repositories and other hosts are not looked into
+        for parts in ((HOST, OWNER, f"{REPO_NAME}-2.md"), (HOST, "Octo-2", f"{REPO_NAME}.md"), ("other.example", OWNER, f"{REPO_NAME}.md")):
+            self.write(os.path.join(self.base, *parts), "# auto:task の設定\n")
+        self.write(self.repo_file, "# auto:task の設定\n- max-new: 2\n")
+        self.assertEqual(self.values(self.resolve())["max-new"], ("リポジトリごと", "2"))
+
+    @runs(SETTINGS_CALL)
+    def test_the_pcs_file_named_in_other_case(self):  # 「置き場所」: the PC's tier too, and an ip-auto named in other case for both
+        pc_cased = "PC 全体の設定ファイル: 大文字小文字だけが違う設定ファイルがある（パスは小文字にする）: "
+        config = os.path.dirname(self.base)
+        for parts, tier in ((("ip-auto", "Config.md"), "pc"), (("IP-Auto", "config.md"), "pc"), (("Ip-auto", "CONFIG.MD"), "pc"),
+                            (("IP-Auto", HOST, OWNER, f"{REPO_NAME}.md"), "repo")):
+            with self.subTest(parts=parts):
+                cased = os.path.join(config, *parts)
+                self.write(cased, "# auto:task の設定\n- notify: slack:dev\n- slack-workspace: Acme\n")
+                try:
+                    for options in ((), (f"--draft {tier} '{sq(cased)}'",)) + ((("--setup-pc",),) if tier == "pc" else ()):
+                        result = self.resolve(options=options, ok=False)
+                        expected = (pc_cased if tier == "pc" else CASED) + self.shown(cased)
+                        self.assertIn(expected, self.errors(result))
+                        self.assertNotIn(self.shown(cased), self.output(result)["read"], "not read, on either kind of file system")
+                        self.assertEqual(self.output(result)["files"][tier], {"path": self.pc_file if tier == "pc" else self.repo_file,
+                                                                             "state": "cased", "found": cased})
+                finally:
+                    shutil.rmtree(os.path.join(config, parts[0]))
+        # names that only begin alike are not looked into, and the lower-case file is read
+        for parts in (("ip-auto-old", "config.md"), ("ip-auto", "config.md.bak"), ("ip-auto", "config", "config.md")):
+            self.write(os.path.join(config, *parts), "# auto:task の設定\n")
+        self.write(self.pc_file, "# auto:task の設定\n- max-new: 3\n")
+        self.assertEqual(self.values(self.resolve())["max-new"], ("PC 全体", "3"))
+
+    @runs(SETTINGS_CALL)
+    def test_a_search_in_other_case_that_fails(self):  # 「置き場所」: a search that fails is no "none there", on any file system
+        self.write(self.pc_file, "# auto:task の設定\n- notify: webhook\n- slack-webhook-env: PC_HOOK\n")
+        os.makedirs(self.base, exist_ok=True)
+        # a find first on PATH that fails for the repository's search, as one that meets a directory it cannot open does (after
+        # what it found elsewhere); the PC's search goes on to the real one
+        failing = os.path.join(self.root, "failing-find")
+        os.makedirs(failing)
+        real = shutil.which("find", path=self.env["PATH"])
+        Path(failing, "find").write_text(f"#!/bin/sh\ncase \" $* \" in *'/{REPO_NAME}.md '*) printf '%s\\n' './ip-auto/{HOST}/Octo/{REPO_NAME}.md'; "
+                                         f"exit 1 ;; esac\nexec {shlex.quote(real)} \"$@\"\n", encoding="utf-8")
+        os.chmod(os.path.join(failing, "find"), 0o755)
+        self.env["PATH"] = failing + os.pathsep + self.env["PATH"]
+        draft = os.path.join(self.tmp, "draft.md")
+        Path(draft).write_text("# auto:task の設定\n", encoding="utf-8")
+        for lower in (False, True):  # a lower-case file that is there may be one of two
+            if lower:
+                self.write(self.repo_file, "# auto:task の設定\n- max-new: 2\n")
+            for options in ((), (f"--draft repo '{sq(draft)}'",)):
+                with self.subTest(lower=lower, options=options):
+                    result = self.resolve(options=options, ok=False)
+                    self.assertEqual(self.errors(result), [UNCASED + "~/.config/ip-auto"], "not what the failing search printed")
+                    found = self.output(result)
+                    self.assertEqual((found["read"], found["values"]), ([self.shown(self.pc_file)], []))
+                    self.assertEqual(found["files"]["repo"], {"path": self.repo_file, "state": "blocked"}, "auto:setup does not write")
+
+    @runs(SETTINGS_CALL)
+    def test_a_directory_in_other_case_that_cannot_be_opened(self):  # the search above, failing on a real file system
+        if os.geteuid() == 0:
+            self.skipTest("root は読む権限の無いディレクトリも読めるので、find が失敗しない")
+        os.makedirs(self.base)
+        # the lower-case <host> that can be passed through but not listed (0o300): what it holds is not known, on any file
+        # system; on one that tells case, also an upper-case one that cannot be opened at all, beside no lower-case one
+        places = [(HOST, 0o300)] + ([(HOST.upper(), 0)] if tells_case(self.base) else [])
+        for name, mode in places:
+            with self.subTest(name=name, mode=oct(mode)):
+                hidden = os.path.join(self.base, name)  # it may hide a file named in other case
+                os.makedirs(hidden)
+                os.chmod(hidden, mode)
+                try:
+                    result = self.resolve(ok=False)
+                finally:
+                    os.chmod(hidden, 0o700)
+                    os.rmdir(hidden)
+                self.assertEqual(self.errors(result), [UNCASED + "~/.config/ip-auto"])
+                self.assertEqual(self.output(result)["files"]["repo"], {"path": self.repo_file, "state": "blocked"})
+
+    @runs(SETTINGS_CALL)
+    def test_where_auto_setup_writes(self):  # 「出力」 `files`: the place of each tier, and that place's own state, also with a draft
+        draft = os.path.join(self.tmp, "draft.md")
+        Path(draft).write_text("# auto:task の設定\n- max-new: 4\n", encoding="utf-8")
+
+        def files(*options: str, ok: bool | None = True) -> dict:
+            return self.output(self.resolve(options=options, ok=ok))["files"]
+
+        none = {"pc": {"path": self.pc_file, "state": "new"}, "repo": {"path": self.repo_file, "state": "new"}}
+        self.assertEqual(files(), none)
+        self.assertEqual(files(f"--draft repo '{sq(draft)}'"), none, "the draft stands in for the file it checks, not for where it goes")
+        self.write(self.pc_file, "# auto:task の設定\n")
+        self.write(self.repo_file, "# auto:task の設定\n- max-new: 2\n")
+        # an existing file has its fingerprint (cksum's line), the one auto:setup compares right before it writes
+        there = {"pc": {"path": self.pc_file, "state": "exists", "fingerprint": posix_cksum("# auto:task の設定\n".encode())},
+                 "repo": {"path": self.repo_file, "state": "exists", "fingerprint": posix_cksum("# auto:task の設定\n- max-new: 2\n".encode())}}
+        self.assertNotEqual(there["pc"]["fingerprint"], there["repo"]["fingerprint"])
+        for options in ((), (f"--draft pc '{sq(draft)}'",), (f"--draft repo '{sq(draft)}'",), ("--lines",)):
+            with self.subTest(options=options):
+                self.assertEqual(files(*options), there)
+        # a link (a file kept elsewhere, as dotfiles do) is read, and auto:setup neither replaces it nor writes where it points
+        kept = os.path.join(self.root, "kept.md")
+        os.rename(self.pc_file, kept)
+        os.symlink(kept, self.pc_file)
+        for options in ((), (f"--draft pc '{sq(draft)}'",)):
+            with self.subTest(linked=options):
+                result = self.resolve(options=options)
+                self.assertEqual(self.output(result)["files"]["pc"], {"path": self.pc_file, "state": "linked"})
+                if not options:
+                    self.assertIn(self.shown(self.pc_file), self.output(result)["read"])
+        os.remove(self.pc_file)
+        os.rename(kept, self.pc_file)
+        # a file that cannot be read stays an error with the draft: it is not written over
+        os.remove(self.repo_file)
+        os.makedirs(self.repo_file)
+        for options in ((), (f"--draft repo '{sq(draft)}'",)):
+            with self.subTest(blocked=options):
+                result = self.resolve(options=options, ok=False)
+                self.assertEqual(self.errors(result), [f"リポジトリごとの設定ファイル: {UNREADABLE}{self.shown(self.repo_file)}"])
+                self.assertEqual(self.output(result)["files"]["repo"], {"path": self.repo_file, "state": "blocked"})
+        os.rmdir(self.repo_file)
+        # no repository's tier to write: no path made, or auto:setup writing the PC's tier
+        self.assertEqual(files("--setup-pc", f"--draft pc '{sq(draft)}'"), {"pc": there["pc"], "repo": None})
+        self.origin(None)
+        self.assertEqual(files(), {"pc": there["pc"], "repo": None})
+        # where ~/.config is no directory, neither tier can be written
+        os.rename(os.path.join(self.home, ".config"), os.path.join(self.home, ".config.kept"))
+        Path(self.home, ".config").write_text("", encoding="utf-8")
+        self.origin(f"{URL}.git")
+        self.assertEqual(files(ok=False), {"pc": {"path": self.pc_file, "state": "blocked"}, "repo": {"path": self.repo_file, "state": "blocked"}})
+
+    @runs(SETTINGS_CALL)
+    def test_the_files_that_are_there(self):  # only readable files, the repository's first; with no path the PC's file is no repository's
+        found = self.output(self.resolve())
+        self.assertEqual((found["read"], found["errors"]), ([], []), "no directory: no file, and no failure")
+        self.write(self.pc_file, "# auto:task の設定\n")
+        self.assertEqual(self.output(self.resolve())["read"], [self.shown(self.pc_file)])
+        self.write(self.repo_file, "# auto:task の設定\n")
+        found = self.output(self.resolve())
+        self.assertEqual(found["read"], [self.shown(self.repo_file), self.shown(self.pc_file)])
+        self.assertEqual(found["errors"], [], "searchable directories are no error")
+        os.remove(self.repo_file)
+        self.origin(None)
+        found = self.output(self.resolve())
+        self.assertEqual((found["read"], found["errors"]), ([self.shown(self.pc_file)], []), "the PC's file is not a repository's")
+
+    @runs(SETTINGS_CALL)
+    def test_a_file_that_cannot_be_read(self):  # 決めた方針: never taken as no file; its tier is an error
+        self.write(self.pc_file, "# auto:task の設定\n- notify: webhook\n- slack-webhook-env: PERSONAL_HOOK\n")
+        os.makedirs(os.path.dirname(self.repo_file))
+        unreadable = os.path.join(self.root, "unreadable.md")
+        Path(unreadable).write_text("# auto:task の設定\n", encoding="utf-8")
+        os.chmod(unreadable, 0)
+        states = {"a broken link": os.path.join(self.root, "gone.md"), "a directory": self.root}
+        if os.geteuid() != 0:  # root reads a file whatever its mode
+            states["no permission to read"] = unreadable  # through a link, so the test can take it away again
+        for state, target in states.items():
+            with self.subTest(state=state):
+                os.symlink(target, self.repo_file)
+                result = self.resolve(ok=False)
+                os.remove(self.repo_file)
+                self.assertEqual(self.errors(result), [f"リポジトリごとの設定ファイル: {UNREADABLE}{self.shown(self.repo_file)}"], "not taken as no file")
+                found = self.output(result)
+                self.assertEqual(found["read"], [self.shown(self.pc_file)], "only the readable file is read")
+                self.assertEqual(found["values"], [], "the PC's Webhook is below the tier that cannot be read: no notice")
+        os.makedirs(self.repo_file)  # a directory where the file goes
+        self.assertEqual(self.errors(self.resolve(ok=False)), [f"リポジトリごとの設定ファイル: {UNREADABLE}{self.shown(self.repo_file)}"])
+        os.rmdir(self.repo_file)
+        if os.geteuid() != 0:  # a directory that cannot be searched hides what is in it: that is no "no file" either
+            owner_dir = os.path.dirname(self.repo_file)
+            os.chmod(owner_dir, 0o600)
+            self.addCleanup(os.chmod, owner_dir, 0o700)
+            result = self.resolve(ok=False)
+            self.assertEqual(self.errors(result), [f"リポジトリごとの設定ファイル: {NOT_A_DIRECTORY}{self.shown(owner_dir)}"])
+            self.assertEqual(self.output(result)["read"], [self.shown(self.pc_file)])
+
+    @runs(SETTINGS_CALL)
+    def test_a_directory_that_is_not_one(self):  # something on the way that is no directory to enter is no "nothing there" either
+        self.write(self.pc_file, "# auto:task の設定\n- notify: webhook\n- slack-webhook-env: PERSONAL_HOOK\n")
+        self.write(self.repo_file, "# auto:task の設定\n- notify: slack:dev\n- slack-workspace: Acme\n")
+        places = {"~/.config": os.path.join(self.home, ".config"), "ip-auto": self.base,
+                  "<host>": os.path.join(self.base, HOST), "<owner>": os.path.join(self.base, HOST, OWNER)}
+        for name, place in places.items():
+            for what in ("a broken link", "a file"):
+                with self.subTest(place=name, what=what):
+                    os.rename(place, place + ".kept")
+                    if what == "a broken link":
+                        os.symlink(os.path.join(self.root, "gone"), place)
+                    else:
+                        Path(place).write_text("", encoding="utf-8")
+                    result = self.resolve(ok=False)
+                    os.remove(place)
+                    os.rename(place + ".kept", place)
+                    tiers = ("リポジトリごと", "PC 全体") if name in ("~/.config", "ip-auto") else ("リポジトリごと",)
+                    self.assertEqual(self.errors(result), [f"{tier}の設定ファイル: {NOT_A_DIRECTORY}{self.shown(place)}" for tier in tiers])
+                    # neither the PC's personal Webhook nor the defaults stand in for the repository's settings
+                    self.assertEqual(self.output(result)["values"], [])
+
+    @runs(SETTINGS_CALL)
+    def test_linked_places(self):  # an ip-auto or a <host> linked in (dotfiles): the files behind the link are read, and found
+        real = os.path.join(self.root, "dotfiles", "ip-auto")
+        self.write(os.path.join(real, "config.md"), "# auto:task の設定\n- max-new: 2\n")
+        self.write(os.path.join(real, HOST, OWNER, f"{REPO_NAME}.md"), "# auto:task の設定\n- max-new: 3\n")
+        os.makedirs(os.path.dirname(self.base))
+        os.symlink(real, self.base)  # ip-auto itself is a link
+        self.assertEqual(self.values(self.resolve())["max-new"], ("リポジトリごと", "3"))
+        self.origin(None)
+        self.assertEqual(self.errors(self.resolve(ok=False)), [OTHERS], "no path: the repository's file behind the link is found")
+        os.remove(self.base)
+        os.makedirs(self.base)
+        os.symlink(os.path.join(real, HOST), os.path.join(self.base, HOST))  # only <host> is a link
+        self.write(self.pc_file, "# auto:task の設定\n- max-new: 2\n")
+        self.assertEqual(self.errors(self.resolve(ok=False)), [OTHERS])
+        self.origin(f"{URL}.git")
+        self.assertEqual(self.values(self.resolve())["max-new"], ("リポジトリごと", "3"))
+        # behind the linked <host>, a file named in other case and no lower-case one: found through the link as well
+        os.remove(os.path.join(self.base, HOST))
+        other = os.path.join(self.root, "dotfiles", "other-host")
+        self.write(os.path.join(other, "Octo", f"{REPO_NAME}.md"), "# auto:task の設定\n- max-new: 4\n")
+        os.symlink(other, os.path.join(self.base, HOST))
+        cased = os.path.join(self.base, HOST, "Octo", f"{REPO_NAME}.md")
+        result = self.resolve(ok=False)
+        self.assertEqual(self.errors(result), [CASED + self.shown(cased)])
+        self.assertEqual(self.output(result)["values"], [])
+
+    @runs(SETTINGS_CALL)
+    def test_no_path_with_a_repository_file(self):  # AC-15: no path from origin, and a repository's file there: an error
+        self.origin(f"/srv/git/{OWNER}/{REPO_NAME}.git")
+        self.write(self.pc_file, "# auto:task の設定\n- notify: webhook\n")
+        result = self.resolve()
+        self.assertIsNone(self.output(result)["repository"], "no path can be made")
+        self.assertEqual(self.output(result)["read"], [self.shown(self.pc_file)], "no repository's file: the PC's is used")
+        self.assertEqual(self.values(result)["notify"], ("PC 全体", "webhook"))
+        self.write(self.repo_file, "# auto:task の設定\n- notify: slack:dev\n- slack-workspace: Acme\n")
+        # which one is this repository's is not known, so the repository's tier is one that cannot be read: the PC's notify is not used, nor sent to
+        result = self.resolve(ok=False)
+        self.assertEqual(self.errors(result), [OTHERS])
+        self.assertEqual(self.output(result)["values"], [], "the notice's group comes from below the error: no notice")
+        # a notify given as an argument is above it: the run still tells that it stopped
+        found = self.values(self.resolve(("--notify", "webhook"), ok=False), GROUP)
+        self.assertEqual(found, {"notify": ("引数", "webhook"), "slack-workspace": ("既定", None), "slack-webhook-env": ("既定", None)})
+        # 決めた方針「`origin` から…作れないとき」: auto:setup writing the PC's tier does not look (it may write outside a repository)
+        self.assertEqual(self.values(self.resolve(options=("--setup-pc",)))["notify"], ("PC 全体", "webhook"))
+        # only files of the place's form count (<host>/<owner>/<repo>.md, the third level): no other file is any repository's
+        os.remove(self.repo_file)
+        for parts in (("foo.md",), (HOST, "x.md"), (HOST, OWNER, REPO_NAME, "deeper.md"), (HOST, OWNER, "notes.txt")):
+            with self.subTest(not_counted=parts):
+                path = os.path.join(self.base, *parts)
+                self.write(path, "# auto:task の設定\n")
+                try:
+                    self.assertEqual(self.values(self.resolve())["notify"], ("PC 全体", "webhook"))
+                finally:
+                    os.remove(path)
+        other = os.path.join(self.base, "other.example", "someone", "else.md")  # any repository's, not only this host's
+        self.write(other, "# auto:task の設定\n")
+        self.assertEqual(self.errors(self.resolve(ok=False)), [OTHERS])
+        shutil.rmtree(os.path.join(self.base, "other.example"))
+        self.write(self.repo_file, "# auto:task の設定\n- notify: slack:dev\n- slack-workspace: Acme\n")
+        if os.geteuid() != 0:  # a directory below that cannot be listed may hide one: that is no "none there" either
+            hidden = os.path.dirname(self.repo_file)
+            os.remove(self.repo_file)
+            os.chmod(hidden, 0)
+            self.addCleanup(os.chmod, hidden, 0o700)
+            self.assertEqual(self.errors(self.resolve(ok=False)), [UNSEARCHABLE])
+
+    @runs(SETTINGS_CALL)
+    def test_the_order(self):  # AC-4: argument > environment > repository > PC > default, item by item, never mixed
+        self.origin(f"https://someone:t0ken-in-url@{HOST}/{OWNER}/{REPO_NAME}.git")
+        self.write(self.pc_file, "# auto:task の設定\n\n- notify: slack:team\n- slack-workspace: Acme 株式会社\n- reviewers: carol\n"
+                                 "- max-new: 2\n- merge-method: merge\n")
+        self.assertEqual(self.values(self.resolve())["notify"], ("PC 全体", "slack:team"), "no repository file: the PC's")
+        self.write(self.repo_file, "# auto:task の設定\n- notify: webhook\n- reviewers: alice,bob\n- merge-method: squash\n")
+        self.env.update(AUTO_TASK_MERGE_METHOD="rebase", AUTO_TASK_PICK="", AUTO_TASK_MAX_NEW="4")
+        result = self.resolve(("--github-account", "Octo-Cat"), ("--max-new", "3"))
+        self.assertEqual(self.output(result)["read"], [self.shown(self.repo_file), self.shown(self.pc_file)])
+        self.assertEqual(self.values(result), {
+            "pick": ("既定", None),  # an empty variable is no value
+            "notify": ("リポジトリごと", "webhook"),
+            "slack-workspace": ("既定", None),  # 「通知の組」: not from below the tier notify came from
+            "slack-webhook-env": ("既定", None),
+            "reviewers": ("リポジトリごと", "alice,bob"),  # the first found, not joined with the PC's carol
+            "github-account": ("引数", "Octo-Cat"),
+            "max-new": ("引数", "3"),
+            "merge-method": ("環境変数", "rebase"),
+            "trusted-bots": ("既定", None),
+        })
+        self.assertNotIn("t0ken-in-url", result.stdout)
+        for name in ("AUTO_TASK_MERGE_METHOD", "AUTO_TASK_PICK", "AUTO_TASK_MAX_NEW"):
+            del self.env[name]
+        # with the repository's file read (no draft in its place), an item only the PC's file has comes from the PC's
+        found = self.values(self.resolve())
+        self.assertEqual((found["max-new"], found["merge-method"]), (("PC 全体", "2"), ("リポジトリごと", "squash")))
+        os.remove(self.repo_file)
+        os.remove(self.pc_file)
+        self.assertEqual(set(self.values(self.resolve()).values()), {("既定", None)}, "nothing given: the defaults")
+
+    @runs(SETTINGS_CALL)
+    def test_the_notice_group(self):  # AC-15, AC-17, 決めた方針「通知の組」: all three from the top tier that has any of them
+        for name in ("PERSONAL_HOOK", "TEAM_HOOK", "OTHER_HOOK"):
+            self.env.pop(name, None)
+        self.write(self.pc_file, "# auto:task の設定\n- notify: slack:home\n- slack-webhook-env: PERSONAL_HOOK\n- slack-workspace: Home\n")
+        self.write(self.repo_file, "# auto:task の設定\n- notify: webhook\n")
+        self.assertEqual(group_of(self.values(self.resolve())),
+                         {"notify": ("リポジトリごと", "webhook"), "slack-workspace": ("既定", None), "slack-webhook-env": ("既定", None)},
+                         "the PC's personal Webhook is never picked up for the repository's notify")
+        os.remove(self.repo_file)
+        self.assertEqual(group_of(self.values(self.resolve())),
+                         {"notify": ("PC 全体", "slack:home"), "slack-workspace": ("PC 全体", "Home"), "slack-webhook-env": ("PC 全体", "PERSONAL_HOOK")})
+        self.write(self.repo_file, "# auto:task の設定\n- notify: webhook\n")
+        self.env["AUTO_TASK_NOTIFY"] = "webhook"  # from the environment: the repository's and the PC's names are below it
+        self.assertEqual(group_of(self.values(self.resolve(("--slack-webhook-env", "TEAM_HOOK")))),
+                         {"notify": ("環境変数", "webhook"), "slack-workspace": ("既定", None), "slack-webhook-env": ("引数", "TEAM_HOOK")})
+        del self.env["AUTO_TASK_NOTIFY"]
+        # the arguments and the environment are one tier for the group: notify as an argument takes the other two from the
+        # environment (a cloud run may pass them so), and when both have one, the argument's is used
+        self.env.update(AUTO_TASK_SLACK_WORKSPACE="Acme", AUTO_TASK_SLACK_WEBHOOK_ENV="TEAM_HOOK")
+        self.assertEqual(group_of(self.values(self.resolve(("--notify", "slack:me")))),
+                         {"notify": ("引数", "slack:me"), "slack-workspace": ("環境変数", "Acme"), "slack-webhook-env": ("環境変数", "TEAM_HOOK")})
+        found = self.values(self.resolve(("--notify", "webhook"), ("--slack-webhook-env", "OTHER_HOOK"), ("--slack-workspace", "Other")))
+        self.assertEqual(group_of(found),
+                         {"notify": ("引数", "webhook"), "slack-workspace": ("引数", "Other"), "slack-webhook-env": ("引数", "OTHER_HOOK")})
+        del self.env["AUTO_TASK_SLACK_WORKSPACE"], self.env["AUTO_TASK_SLACK_WEBHOOK_ENV"]
+        # the files' tiers stay apart: a notify from an argument does not take the names from a file
+        self.assertEqual(self.values(self.resolve(("--notify", "webhook")))["slack-webhook-env"], ("既定", None))
+        self.write(self.repo_file, "# auto:task の設定\n- reviewers: alice\n")  # no notify for the repository: the PC's group whole
+        self.assertEqual(self.values(self.resolve())["slack-webhook-env"], ("PC 全体", "PERSONAL_HOOK"))
+        # a part of the group above the tier with notify does not stand in for that tier's names: the group is missing its notify
+        self.write(self.repo_file, "# auto:task の設定\n- notify: webhook\n- slack-webhook-env: TEAM_HOOK\n")
+        for case, (args, environment, found) in {
+            # the repository's Webhook was for work; a variable left from another run would send it to another workspace
+            "a variable over a file's group": ((), {"AUTO_TASK_SLACK_WEBHOOK_ENV": "PERSONAL_HOOK"}, "slack-webhook-env（環境変数）"),
+            "an argument over a file's group": ((("--slack-workspace", "Home"),), {}, "slack-workspace（引数）"),
+            "both of the top tier": ((("--slack-workspace", "Home"),), {"AUTO_TASK_SLACK_WEBHOOK_ENV": "PERSONAL_HOOK"},
+                                     "slack-workspace（引数）・slack-webhook-env（環境変数）"),
+        }.items():
+            with self.subTest(case=case):
+                self.env.update(environment)
+                try:
+                    result = self.resolve(*args, ok=False)
+                finally:
+                    for name in environment:
+                        del self.env[name]
+                self.assertEqual(self.errors(result), [missing(found)])
+                self.assertEqual(self.output(result)["values"], [], "a group that is missing its notify decides no notice")
+        os.remove(self.repo_file)
+        self.write(self.repo_file, "# auto:task の設定\n- slack-webhook-env: TEAM_HOOK\n")  # a part in a file above a whole group
+        result = self.resolve(ok=False)
+        self.assertEqual(self.errors(result), [missing("slack-webhook-env（リポジトリごと）")], "the PC's group below is not used")
+        self.assertEqual(self.output(result)["values"], [])
+
+    @runs(SETTINGS_CALL)
+    def test_a_notice_that_cannot_be_sent(self):  # AC-17, 決めた方針「Webhook で送るとき」: no default name, and the variable checked
+        for name in ("PC_HOOK", "TEAM_HOOK", "AUTO_TASK_SLACK_WEBHOOK"):
+            self.env.pop(name, None)
+
+        def unusable(*args: tuple[str, str], ok: bool | None = True):
+            result = self.resolve(*args, ok=ok)
+            self.assertNotIn("n0tInTheOutput", result.stdout, "the variable's value is never shown")
+            return self.output(result)["unusable"]
+
+        self.assertIsNone(unusable(), "none: nothing to send")
+        self.assertEqual(unusable(("--notify", "webhook")), NO_NAME, "slack-webhook-env has no default name")
+        self.env["AUTO_TASK_SLACK_WEBHOOK"] = HOOK  # the name that was the default is no default now
+        self.assertEqual(unusable(("--notify", "webhook")), NO_NAME)
+        del self.env["AUTO_TASK_SLACK_WEBHOOK"]
+        self.write(self.pc_file, "# auto:task の設定\n- slack-webhook-env: PC_HOOK\n")  # a name below notify's tier is not the group's
+        self.env["PC_HOOK"] = HOOK
+        self.assertEqual(unusable(("--notify", "webhook")), NO_NAME)
+        os.remove(self.pc_file)
+        for value, reason in ((None, "が無いか空"), ("", "が無いか空"), ("https://hooks.slack.com/workflows/T0/A0/1/x", "の値が Incoming Webhook の URL の形でない"),
+                              (HOOK + "\nverbose", "の値が Incoming Webhook の URL の形でない"), (HOOK, None)):
+            with self.subTest(value=value):
+                self.env.pop("TEAM_HOOK", None)
+                if value is not None:
+                    self.env["TEAM_HOOK"] = value
+                self.assertEqual(unusable(("--notify", "webhook"), ("--slack-webhook-env", "TEAM_HOOK")),
+                                 None if reason is None else f"`webhook` で、環境変数 TEAM_HOOK {reason}")
+        # the connector's: slack-workspace in the group (the profile is read after, by the connector)
+        self.assertEqual(unusable(("--notify", "slack:me")), NO_WORKSPACE)
+        self.assertIsNone(unusable(("--notify", "slack:dev"), ("--slack-workspace", "Acme")))
+        # with an error elsewhere, the group decided from error-free values is still checked (it would tell that the run stopped)
+        self.write(self.pc_file, "# auto:task の設定\n- max-new: 0\n")
+        self.assertEqual(unusable(("--notify", "webhook"), ok=False), NO_NAME)
+
+    @runs(SETTINGS_CALL)
+    def test_a_wrong_file_is_an_error(self):  # 決めた方針「値の確かめ」: the whole file is an error, named by line, without values
+        for text, errors in (
+            ("# auto:task の設定\n- notify: webhook\n- foo: x\n", ["3 行目の foo は知らない項目"]),
+            ("# auto:task の設定\n- notify: webhook\n- notify: none\n", ["notify が2回ある"]),
+            ("# auto:task の設定\nnotify: webhook\n", ["2 行目の形が崩れている"]),
+            ("# auto:task の設定\n* notify: webhook\n", ["2 行目の形が崩れている"]),
+            ("- notify: webhook\n", ["1つ目の空でない行が見出しでない"]),
+            ("", ["1つ目の空でない行が見出しでない"]),
+            ("# auto:task の設定\n- notify: https://hooks.slack.com/services/T0/B0/n0tInTheOutput\n", ["2 行目の notify の値の形が合わない"]),
+            ("# auto:task の設定\n- notify: slack:dev\n- slack-workspace: https://hooks.slack.com/services/T0/B0/n0tInTheOutput\n",
+             ["3 行目の slack-workspace の値の形が合わない"]),  # with its notify: 「通知の組」 is whole
+            ("# auto:task の設定\n- max-new: 0\n- reviewers: alice, bob\n", ["2 行目の max-new の値の形が合わない", "3 行目の reviewers の値の形が合わない"]),
+        ):
+            with self.subTest(text=text):
+                self.write(self.repo_file, text)
+                result = self.resolve(ok=False)
+                self.assertEqual(self.errors(result), [f"リポジトリごとの設定ファイル: {error}" for error in errors])
+                self.assertEqual(self.output(result)["values"], [], "no value is used from a wrong file, not even the notice's group")
+                self.assertNotIn("n0tInTheOutput", result.stdout + result.stderr)
+        os.remove(self.repo_file)
+        self.write(self.pc_file, "# auto:task の設定\r\n\r\n- notify:   slack:me  \r\n")  # CRLF and spaces around the value
+        self.assertEqual(self.values(self.resolve())["notify"], ("PC 全体", "slack:me"))
+        # a tier that is not used is checked too: the argument decides max-new, the PC's wrong max-new is still an error
+        self.write(self.pc_file, "# auto:task の設定\n- max-new: 0\n")
+        self.assertEqual(self.errors(self.resolve(("--max-new", "3"), ok=False)), ["PC 全体の設定ファイル: 2 行目の max-new の値の形が合わない"])
+        # a file gone between the listing and the reading (a jq that removes it first stands in for the race): jq fails on its
+        # own, which is no error in the settings but a script that could not run, with no value out. The script runs jq before
+        # it lists the files too (its version, origin's URL): the stand-in removes the file only for the jq that reads it
+        self.write(self.pc_file, "# auto:task の設定\n- notify: webhook\n")
+        racer = os.path.join(self.root, "racer")
+        os.makedirs(racer)
+        Path(racer, "jq").write_text(f"#!/bin/sh\ncase \" $* \" in *' pc_text '*) rm -f {shlex.quote(self.pc_file)} ;; esac\n"
+                                     f"exec {shlex.quote(shutil.which('jq'))} \"$@\"\n", encoding="utf-8")
+        os.chmod(os.path.join(racer, "jq"), 0o755)
+        self.env["PATH"] = racer + os.pathsep + self.env["PATH"]
+        result = self.resolve(("--notify", "webhook"), ok=False)
+        self.assertFalse(os.path.exists(self.pc_file), "the stand-in removed it")
+        self.assertNotIn(result.returncode, (0, 10, 11), "settings.md 「終了コード」: the script could not run")
+        self.assertEqual(result.stdout, "", "nothing comes out to be used")
+
+    @runs(SETTINGS_CALL)
+    def test_errors_and_the_notice_group(self):  # AC-16: with an error, the group is given only when error-free values decide it
+        self.write(self.pc_file, "# auto:task の設定\n- notify: webhook\n- slack-webhook-env: PC_HOOK\n- max-new: 0\n")
+        group = {"notify": ("引数", "webhook"), "slack-workspace": ("既定", None), "slack-webhook-env": ("既定", None)}
+        repository = {"notify": ("リポジトリごと", "slack:dev"), "slack-workspace": ("リポジトリごと", "Acme"), "slack-webhook-env": ("既定", None)}
+        for case, (repo, args, environment, expected) in {
+            # the PC's file is wrong; notify comes from an argument above it
+            "argument above a wrong file": (False, (("--notify", "webhook"),), {}, group),
+            # the PC's file is wrong; notify would come from it
+            "from the wrong file": (False, (), {}, None),
+            # the repository's file is right and above the wrong PC's
+            "right file above the wrong one": (True, (), {}, repository),
+            # an argument's or a variable's error is that item's only
+            "an unknown argument": (True, (("--pc", ""), ("--repo", "x")), {}, repository),
+            # the arguments and the environment are one tier for the group: a wrong variable of it is in the group's tier
+            "a wrong variable beside the argument": (False, (("--notify", "webhook"),), {"AUTO_TASK_NOTIFY": "me"}, None),
+            "a wrong variable of another item beside it": (False, (("--notify", "webhook"),), {"AUTO_TASK_MAX_NEW": "x"}, group),
+            "a wrong argument of the group": (True, (("--slack-webhook-env", "my-hook"),), {}, None),
+            "a wrong variable of another item": (True, (), {"AUTO_TASK_MAX_NEW": "x"}, repository),
+            # a variable of the group that is wrong, with nothing above it (`me` was the old --notify's value): no notice
+            "a wrong notify in the environment": (True, (), {"AUTO_TASK_NOTIFY": "me"}, None),
+            "a wrong name in the environment": (True, (), {"AUTO_TASK_SLACK_WEBHOOK_ENV": "my-hook"}, None),
+            "a wrong workspace in the environment": (True, (), {"AUTO_TASK_SLACK_WORKSPACE": " Acme"}, None),
+        }.items():
+            with self.subTest(case=case):
+                if repo:
+                    self.write(self.repo_file, "# auto:task の設定\n- notify: slack:dev\n- slack-workspace: Acme\n")
+                elif os.path.exists(self.repo_file):
+                    os.remove(self.repo_file)
+                self.env.update(environment)
+                try:
+                    result = self.resolve(*args, ok=False)
+                finally:
+                    for name in environment:
+                        del self.env[name]
+                self.assertIn("PC 全体の設定ファイル: 4 行目の max-new の値の形が合わない", self.errors(result))
+                if expected is None:
+                    self.assertEqual(self.output(result)["values"], [], "a value from a tier with an error, or below it: no notice")
+                else:
+                    self.assertEqual(self.values(result, GROUP), expected)
+
+    def assert_notice_kept(self, result: subprocess.CompletedProcess, item: str) -> None:
+        """An argument's or a variable's wrong value is that item's error only: a wrong value of the group leaves no group to
+        notify with, another item's leaves the group alone (to tell that the run stopped)."""
+        found = [row["item"] for row in self.output(result)["values"]]
+        self.assertEqual(found, [] if item in GROUP else GROUP)
+
+    @runs(SETTINGS_CALL)
+    def test_the_shapes_of_values(self):  # the same checks for an argument, a variable and a file
+        url = "https://hooks.slack.com/services/T0/B0/n0tInTheOutput"
+        # 「URL らしい値」: with no scheme, or in another case, it is still one, for every item
+        bare, shouting = "hooks.slack.com/services/T0/B0/n0tInTheOutput", "HOOKS.Slack.COM/services/T0/B0/n0tInTheOutput"
+        shapes = {
+            "pick": (["ラベル bug で小さいもの", "hooks を直す", "slack.com の不具合"],
+                     ["", " 前に空白", "後ろに空白 ", f"{url} のチケット", bare, f"{shouting} を見る", "HTTPS://x.example/n0tInTheOutput"]),
+            "notify": (["none", "webhook", "slack:me", "slack:dev", "slack:#dev_team-2", "slack:開発", "slack:C0123ABCD", "slack:G01AB"],
+                       ["me", "#dev", "slack:", "slack:a b", "slack:Dev", "slack:a.b", "slack:<!channel>", "slack:@here", "slack:" + "a" * 81,
+                        "Webhook", "email", f"slack:{url}"]),
+            "slack-workspace": (["Acme 株式会社"], ["", " Acme", url, bare, shouting]),
+            "slack-webhook-env": (["SLACK_WEBHOOK_PERSONAL", "MY_HOOK_2", "_X"], ["my_hook", "A-B", "1A", "$(id)", "A B", url]),
+            "reviewers": (["alice", "alice,bob-2", "A" * 39, "octo-cat_acme", "a_b,c"],
+                          ["alice, bob", "-alice", "bob-", "_alice", "alice_", "a,,b", "A" * 40, "x[bot]", url]),
+            "github-account": (["Octo-Cat", "octo_acme"], ["octo cat", "a,b", "octo/cat", "_octo", url, bare]),
+            "max-new": (["1", "12"], ["0", "01", "-1", "1.5", "x"]),
+            "merge-method": (["squash", "merge", "rebase"], ["fast-forward", "Squash"]),
+            "trusted-bots": (["dependabot[bot]", "renovate,dependabot[bot]", "my_bot[bot]"], ["dependabot [bot]", "bot[bots]", url]),
+        }
+        self.assertEqual(list(shapes), TASK_ITEMS)
+        for item, (good, bad) in shapes.items():
+            variable = VARIABLES[item]  # the table's name: the script must read the variable the table names
+            # 「通知の組」: the group's other two are given with a notify in the same tier, so that the group is whole
+            beside = (("--notify", "webhook"),) if item in GROUP[1:] else ()
+            for value in good + bad:
+                with self.subTest(item=item, value=value):
+                    want = value in good
+                    results = [self.resolve(*beside, (f"--{item}", value), ok=want)]
+                    self.assertEqual(self.output(results[-1])["errors"], [] if want else [wrong_shape(f"引数 --{item}", item, value)])
+                    if not want:
+                        self.assert_notice_kept(results[-1], item)
+                    if value:  # an empty variable is no value; an empty value in a file is a wrong line
+                        self.env[variable] = value
+                        try:
+                            results.append(self.resolve(*beside, ok=want))
+                        finally:
+                            del self.env[variable]
+                        self.assertEqual(self.output(results[-1])["errors"], [] if want else [wrong_shape(f"環境変数 {variable}", item, value)])
+                        if want:
+                            self.assertEqual(self.values(results[-1])[item], ("環境変数", value), "the variable the table names is the one read")
+                        else:
+                            self.assert_notice_kept(results[-1], item)
+                    # in a file, the spaces around a value are not part of it, and the rest is checked like an argument
+                    trimmed = self.resolve(*beside, (f"--{item}", value.strip(" ")), ok=None).returncode == 0
+                    self.write(self.pc_file, f"# auto:task の設定\n- {item}: {value}\n" + ("- notify: webhook\n" if beside else ""))
+                    try:
+                        results.append(self.resolve(ok=trimmed))
+                    finally:
+                        os.remove(self.pc_file)
+                    if value.strip(" ") == value:
+                        self.assertEqual(trimmed, want)
+                    for result in results:
+                        self.assertNotIn("n0tInTheOutput", result.stdout + result.stderr, "a URL is never printed back")
+        # a newline anywhere in a value (at its end, at its start, in its middle) makes it no item's value, as an argument and in a
+        # variable: a check that took each line alone, or let `$` match before a last newline, would pass it
+        for item, (good, _) in shapes.items():
+            variable, beside = VARIABLES[item], (("--notify", "webhook"),) if item in GROUP[1:] else ()
+            for value in (good[0] + "\n", "\n" + good[0], good[0][:1] + "\n" + good[0][1:]):
+                with self.subTest(item=item, newline=value):
+                    self.assertEqual(self.errors(self.resolve(*beside, (f"--{item}", value), ok=False)), [f"引数 --{item} の値の形が合わない"])
+                    self.env[variable] = value
+                    try:
+                        self.assertEqual(self.errors(self.resolve(*beside, ok=False)), [f"環境変数 {variable} の値の形が合わない"])
+                    finally:
+                        del self.env[variable]
+        # the settings files have names of their own: `--pc` and `--repo` given to auto:task are unknown arguments
+        self.write(self.repo_file, "# auto:task の設定\n- notify: webhook\n")
+        result = self.resolve(("--colour", "x"), ("--notify", "me"), ("--pc", ""), ("--repo", "x"), ("--dry-run", "y"), ok=False)
+        self.assertEqual(self.errors(result), ["引数 --colour は知らない引数", "引数 --notify の値の形が合わない" + OLD_NOTIFY, "引数 --pc は知らない引数",
+                                               "引数 --repo は知らない引数", "引数 --dry-run は知らない引数"])
+        # only a name in the form of an argument's (`--` and lower-case words joined by `-`) is printed: what stands in the name's
+        # place otherwise may be a value (a token, a URL), and is not printed back
+        for name in (f"--{url}", "pick", "xoxb-n0tInTheOutput-123", "n0tInTheOutput123", "--xoxb-n0tInTheOutput", "-p", "--Notify", "--a--b"):
+            with self.subTest(name=name):
+                result = self.resolve((name, "x"), ok=False)
+                self.assertEqual(self.errors(result), ["引数 （形の崩れた名前） は知らない引数"], "an argument's name is not printed when it is not a name")
+                self.assertNotIn("n0tInTheOutput", result.stdout + result.stderr)
+        # 決めた方針「値の確かめ」: an argument given twice is that item's error, and neither value is used
+        result = self.resolve(("--notify", "webhook"), ("--max-new", "2"), ("--max-new", f"{bare}"), ok=False)
+        self.assertEqual(self.errors(result), ["引数 --max-new の値の形が合わない", "引数 --max-new が2回ある"])
+        self.assertEqual([row["item"] for row in self.output(result)["values"]], GROUP, "another item's error leaves the group")
+        self.assertNotIn("n0tInTheOutput", result.stdout)
+        result = self.resolve(("--notify", "webhook"), ("--notify", "slack:me"), ok=False)
+        self.assertEqual(self.errors(result), ["引数 --notify が2回ある"], "each value right, but which one is meant is not known")
+        self.assertEqual(self.output(result)["values"], [], "so no notice")
+
+    @runs(SETTINGS_CALL)
+    def test_what_auto_setup_adds(self):  # --lines with what looks like a URL hidden, --draft in place of a tier's file, and wrong calls
+        self.write(self.repo_file, "# auto:task の設定\n\n- notify: webhook\n- slack-webhook-env: https://hooks.slack.com/services/T0/B0/n0tInTheOutput\n"
+                                   "- pick: HOOKS.SLACK.COM/services/T0/B0/n0tInTheOutput\nhttps://example.com/n0tInTheOutput\r\n")
+        self.write(self.pc_file, "# auto:task の設定\n- max-new: 2\n")
+        result = self.resolve(options=("--lines",), ok=False)
+        self.assertEqual(self.output(result)["lines"], {
+            "repo": ["# auto:task の設定", "", "- notify: webhook", "- slack-webhook-env: <URL らしい値を伏せた>", "- pick: <URL らしい値を伏せた>",
+                     "<URL らしい値を含む行を伏せた>"],
+            "pc": ["# auto:task の設定", "- max-new: 2"]})
+        self.assertEqual(self.errors(result), ["リポジトリごとの設定ファイル: 4 行目の slack-webhook-env の値の形が合わない",
+                                               "リポジトリごとの設定ファイル: 5 行目の pick の値の形が合わない",  # 「URL らしい値」, as hidden
+                                               "リポジトリごとの設定ファイル: 6 行目の形が崩れている"], "by line and item, without values")
+        self.assertNotIn("n0tInTheOutput", result.stdout)
+        self.assertNotIn("lines", self.output(self.resolve(ok=False)), "only when asked for")
+        draft = os.path.join(self.tmp, "draft.md")
+        Path(draft).write_text("# auto:task の設定\n- notify: slack:dev\n- slack-workspace: Acme\n", encoding="utf-8")
+        result = self.resolve(options=(f"--draft repo '{sq(draft)}'",))
+        self.assertEqual(self.output(result)["read"], [self.shown(self.pc_file)], "the draft stands in for the repository's file")
+        found = self.values(result)
+        self.assertEqual(group_of(found), {"notify": ("リポジトリごと", "slack:dev"), "slack-workspace": ("リポジトリごと", "Acme"),
+                                           "slack-webhook-env": ("既定", None)})
+        self.assertEqual(found["max-new"], ("PC 全体", "2"))
+        self.origin(None)  # outside a repository: the PC's draft, with --setup-pc not looking for the repositories' files
+        self.assertEqual(self.values(self.resolve(options=("--setup-pc", f"--draft pc '{sq(draft)}'")))["notify"], ("PC 全体", "slack:dev"))
+        for tail in (f" --draft repo '{sq(draft)}' --", " --draft pc --", f" --draft other '{sq(draft)}' --", " --colour --", " -- '--notify'",
+                     " '--notify' 'webhook'"):
+            with self.subTest(tail=tail):
+                result = self.resolve(tail=tail, ok=False)
+                self.assertEqual((result.returncode, result.stdout), (2, ""), "a wrong call: exit 2, and no JSON to use")
+                self.assertTrue(result.stderr.startswith("settings.sh: "))
+
+    @runs(SETTINGS_CALL)
+    def test_without_jq_1_6(self):  # settings.md 「終了コード」: 11, told apart from an error in the settings, with nothing out
+        tools = os.path.join(self.root, "tools")  # what the script runs, but jq
+        os.makedirs(tools)
+        for tool in ("bash", "git", "find", "cksum"):
+            os.symlink(shutil.which(tool, path=self.env["PATH"]), os.path.join(tools, tool))
+        self.write(self.pc_file, "# auto:task の設定\n- notify: webhook\n- max-new: 0\n")
+        self.env["PATH"] = tools
+        for case, jq in (("no jq", None), ("a jq with no --rawfile or $ARGS (1.5)", "#!/bin/sh\necho 'jq: Unknown arguments: --rawfile' >&2\nexit 2\n")):
+            with self.subTest(case=case):
+                if jq is not None:
+                    Path(tools, "jq").write_text(jq, encoding="utf-8")
+                    os.chmod(os.path.join(tools, "jq"), 0o755)
+                result = self.resolve(("--notify", "webhook"), ok=False)
+                self.assertEqual((result.returncode, result.stdout), (11, ""))
+                self.assertEqual(result.stderr, "settings.sh: jq 1.6 以上が要る（無いか、古い）\n")
+
+    @runs(SETTINGS_CALL)
+    def test_the_bash_macos_ships(self):  # `bash` may be macOS's 3.2: the script keeps to what that bash has
+        shells = sorted({path for path in (shutil.which("bash", path=self.env["PATH"]), "/bin/bash") if path and os.path.exists(path)})
+        self.write(self.pc_file, "# auto:task の設定\n- notify: slack:team\n- slack-workspace: Acme\n- max-new: 2\n")
+        self.write(self.repo_file, "# auto:task の設定\n- notify: webhook\n- slack-webhook-env: TEAM_HOOK\n")
+        for bash in shells:
+            with self.subTest(bash=bash):
+                self.origin(f"{URL}.git")
+                found = self.values(self.resolve(("--max-new", "3"), options=("--lines",), bash=bash))
+                self.assertEqual(group_of(found), {"notify": ("リポジトリごと", "webhook"), "slack-workspace": ("既定", None),
+                                                   "slack-webhook-env": ("リポジトリごと", "TEAM_HOOK")})
+                self.assertEqual(found["max-new"], ("引数", "3"))
+                self.origin(None)
+                self.assertEqual(self.errors(self.resolve(bash=bash, ok=False)), [OTHERS])
+
+    @runs(SETTINGS_CALL)
+    def test_the_persons_environment(self):  # what a person's shell and tools take from the environment does not change what it says
+        self.write(self.pc_file, "# auto:task の設定\n- notify: webhook\n- slack-webhook-env: PC_HOOK\n- max-new: 2\n")
+        self.write(self.repo_file, "# auto:task の設定\n- reviewers: alice\n")
+        self.write(os.path.join(self.base, "other.example", OWNER, "x.md"), "# auto:task の設定\n")
+        start = os.path.join(self.root, "start.sh")  # a shell start-up file, and functions from the environment, that bend tools
+        Path(start).write_text("echo started >&2\nfind() { echo ./x/y/z.md; }\ngit() { echo https://other.example/a/b; }\n", encoding="utf-8")
+        persons = {"GREP_OPTIONS": "--color=always", "LC_ALL": "tr_TR.UTF-8", "LANG": "ja_JP.UTF-8", "CDPATH": self.root,
+                   "BASH_ENV": start, "SHELLOPTS": "xtrace", "BASH_FUNC_find%%": "() { echo ./x/y/z.md; }",
+                   "BASH_FUNC_jq%%": "() { echo '{}'; }", "BASH_FUNC_cksum%%": "() { echo 0 0; }"}
+        shells = sorted({path for path in (shutil.which("bash", path=self.env["PATH"]), "/bin/bash") if path and os.path.exists(path)})
+        for url, no_path in ((f"git@{HOST}:{OWNER}/{REPO_NAME}.git", False), (f"https://{HOST.upper()}/Octo/{REPO_NAME}/", False),
+                             (f"/srv/git/{OWNER}/{REPO_NAME}.git", True)):
+            self.origin(url)
+            plain = self.resolve(ok=not no_path)
+            for bash in shells:
+                for name, value in (*persons.items(), ("all", None), ("GREP_OPTIONS", "-v")):
+                    with self.subTest(url=url, bash=bash, name=name, value=value):
+                        result = self.resolve(bash=bash, ok=not no_path, outside=persons if name == "all" else {name: value})
+                        self.assertEqual(self.output(result), self.output(plain))
+        self.assertIsNone(self.output(plain)["repository"])
+        # it runs only as settings.md calls it: without -p, the start-up file and the functions would be taken in
+        result = subprocess.run(["bash", str(TASK / "scripts" / "settings.sh"), "--"], cwd=self.repo, env=self.env, capture_output=True,
+                                text=True, encoding="utf-8")
+        self.assertEqual((result.returncode, result.stdout), (2, ""))
+        self.assertTrue(result.stderr.startswith("settings.sh: bash -p "))
+
+
+    @runs(SETTINGS_CALL)
+    def test_the_names_to_take_out(self):  # 「出力」 `unset`, 決めた方針「外す Webhook の環境変数の範囲」: every tier's name, used or not
+        for name in ("AUTO_TASK_SLACK_WEBHOOK_ENV", "AUTO_TASK_NOTIFY"):
+            self.env.pop(name, None)
+        self.assertEqual(self.output(self.resolve())["unset"], [], "no name anywhere: nothing to take out")
+        self.write(self.pc_file, "# auto:task の設定\n- notify: webhook\n- slack-webhook-env: PC_HOOK\n")
+        self.write(self.repo_file, "# auto:task の設定\n- notify: webhook\n- slack-webhook-env: REPO_HOOK\n")
+        self.env["AUTO_TASK_SLACK_WEBHOOK_ENV"] = "ENV_HOOK"
+        result = self.output(self.resolve(("--notify", "webhook"), ("--slack-webhook-env", "ARG_HOOK")))
+        self.assertEqual(self.values(self.resolve(("--notify", "webhook"), ("--slack-webhook-env", "ARG_HOOK")))["slack-webhook-env"],
+                         ("引数", "ARG_HOOK"), "the run uses the argument's")
+        self.assertEqual(sorted(result["unset"]), ["ARG_HOOK", "ENV_HOOK", "PC_HOOK", "REPO_HOOK"], "the tiers not chosen too")
+        # one name in two tiers is there once; a name of the wrong form is no variable's (`unset` would fail on it), and a
+        # tier with an error elsewhere still gives its name (the variable is there all the same)
+        self.write(self.repo_file, "# auto:task の設定\n- notify: webhook\n- slack-webhook-env: PC_HOOK\n- max-new: 0\n")
+        self.env["AUTO_TASK_SLACK_WEBHOOK_ENV"] = "my-hook"
+        result = self.resolve(ok=False)
+        self.assertEqual(self.output(result)["unset"], ["PC_HOOK"])
+        self.assertIn("リポジトリごとの設定ファイル: 4 行目の max-new の値の形が合わない", self.errors(result))
+        # a wrong file (the whole of it is an error) gives its well-formed name as well; a draft stands in for its tier's file
+        del self.env["AUTO_TASK_SLACK_WEBHOOK_ENV"]
+        self.write(self.pc_file, "# auto:task の設定\n- slack-webhook-env: PC_HOOK\n- colour: x\n")
+        draft = os.path.join(self.tmp, "draft.md")
+        Path(draft).write_text("# auto:task の設定\n- notify: webhook\n- slack-webhook-env: DRAFT_HOOK\n", encoding="utf-8")
+        self.assertEqual(sorted(self.output(self.resolve(ok=False))["unset"]), ["PC_HOOK"])
+        self.assertEqual(sorted(self.output(self.resolve(options=(f"--draft repo '{sq(draft)}'",), ok=False))["unset"]), ["DRAFT_HOOK", "PC_HOOK"])
+
+    def test_one_list_of_names_that_cannot_be_taken_out(self):  # settings.md, the script's `reserved` and this test: the same names
+        script = SETTINGS_SCRIPT.read_text(encoding="utf-8")
+        body = re.search(r'(?ms)^def reserved: "\(\?:(.*?)\)";$', script)
+        self.assertIsNotNone(body)
+        in_script = set(re.sub(r'"\s*\+\s*"', "", body.group(1)).split("|"))
+        rule = (TASK / "references" / "settings.md").read_text(encoding="utf-8")
+        listed = re.search(r"(?s)外すと動かなくなる・振る舞いが変わる名前、外せない名前（(.*?)）と\n\s*`AUTO_TASK_…`、`gh` が読む (.*?) は、", rule)
+        self.assertIsNotNone(listed)
+        in_rule = set(re.findall(r"`([A-Z_]+)`", listed.group(1) + listed.group(2)))
+        self.assertEqual(in_script, set(RESERVED_NAMES))
+        self.assertEqual(in_rule, set(RESERVED_NAMES))
+        # the prefixes are refused by the shape itself, in both
+        self.assertIn(r'"(?!\(reserved)\\z|BASH|ZSH|GIT_|AUTO_TASK_)', script)
+        for prefix in ("`BASH…`", "`ZSH…`", "`GIT_…`", "`AUTO_TASK_…`"):
+            with self.subTest(prefix=prefix):
+                self.assertIn(prefix, listed.group(0))
+
+    @runs(SETTINGS_CALL)
+    def test_names_that_cannot_be_taken_out(self):  # settings.md 「値の確かめ」: a name whose `unset` breaks the run, or fails, is an error
+        hint = "（外すと動かなくなる・振る舞いが変わる名前、外せない名前と AUTO_TASK_… は使えない）"
+        for name in RESERVED_NAMES + ("BASH_ENV", "BASHOPTS", "ZSH_VERSION", "ZSH_SUBSHELL", "GIT_DIR", "GIT_SSH_COMMAND", "AUTO_TASK_NOTIFY", "AUTO_TASK_HOOK"):
+            with self.subTest(name=name):
+                result = self.resolve(("--notify", "webhook"), ("--slack-webhook-env", name), ok=False)
+                self.assertEqual(self.errors(result), [f"引数 --slack-webhook-env の値の形が合わない{hint}"])
+                self.assertEqual(self.output(result)["unset"], [], "never a name to take out")
+                self.write(self.pc_file, f"# auto:task の設定\n- notify: webhook\n- slack-webhook-env: {name}\n")
+                try:
+                    self.assertEqual(self.errors(self.resolve(ok=False)), [f"PC 全体の設定ファイル: 3 行目の slack-webhook-env の値の形が合わない{hint}"])
+                finally:
+                    os.remove(self.pc_file)
+        # zsh's read-only ones: `unset` fails there, so the command after it would never run
+        for name in ("ARGC", "HISTCMD", "LINENO", "TTYIDLE"):
+            if shutil.which("zsh"):
+                with self.subTest(zsh=name):
+                    self.assertNotEqual(subprocess.run(["zsh", "-f", "-c", f"unset {name}"], capture_output=True).returncode, 0)
+        # a name that only starts like one of them is the person's own
+        for name in ("PATHS_HOOK", "HOME_HOOK", "MY_GIT_HOOK", "SLACK_BASH_HOOK", "GH_TOKENS", "HTTP_PROXY_HOOK", "MY_NO_PROXY"):
+            with self.subTest(name=name):
+                self.assertEqual(self.output(self.resolve(("--notify", "webhook"), ("--slack-webhook-env", name), ok=None))["unset"], [name])
+
+    @runs(SETTINGS_CALL)
+    def test_names_left_unknown(self):  # prepare.md 「確かめること」: only exit 0 gives every tier's name; otherwise no hooked git runs
+        self.write(self.pc_file, "# auto:task の設定\n- notify: webhook\n- slack-webhook-env: PC_HOOK\n")
+        self.write(self.repo_file, "# auto:task の設定\n- notify: webhook\n- slack-webhook-env: REPO_HOOK\n")
+        found = self.resolve()
+        self.assertEqual((found.returncode, sorted(self.output(found)["unset"])), (0, ["PC_HOOK", "REPO_HOOK"]))
+        os.chmod(self.repo_file, 0)  # the repository's file holds a name, and cannot be read: its name is not known
+        self.addCleanup(os.chmod, self.repo_file, 0o600)
+        if os.access(self.repo_file, os.R_OK):
+            self.skipTest("a file without permissions is read here (root)")
+        result = self.resolve(ok=False)
+        self.assertEqual((result.returncode, self.output(result)["unset"]), (10, ["PC_HOOK"]), "a list with a name missing, told by the exit")
+
+    @runs(SETTINGS_CALL)
+    def test_old_notify_values(self):  # 決めた方針「古い `--notify` の値」: an error that shows the new form, never the value
+        old = "n0tintheoutput-team"  # a 0.1.0 channel: `slack:` before it would make it right
+        for case, args, environment, text, error in (
+            ("argument", (("--notify", "me"),), {}, None, "引数 --notify の値の形が合わない"),
+            ("argument, a channel", (("--notify", old),), {}, None, "引数 --notify の値の形が合わない"),
+            ("environment", (), {"AUTO_TASK_NOTIFY": old}, None, "環境変数 AUTO_TASK_NOTIFY の値の形が合わない"),
+            ("environment, me", (), {"AUTO_TASK_NOTIFY": "me"}, None, "環境変数 AUTO_TASK_NOTIFY の値の形が合わない"),
+            ("file", (), {}, f"# auto:task の設定\n- notify: {old}\n", "PC 全体の設定ファイル: 2 行目の notify の値の形が合わない"),
+        ):
+            with self.subTest(case=case):
+                if text is not None:
+                    self.write(self.pc_file, text)
+                self.env.update(environment)
+                try:
+                    result = self.resolve(*args, ok=False)
+                finally:
+                    for name in environment:
+                        del self.env[name]
+                    if text is not None:
+                        os.remove(self.pc_file)
+                self.assertEqual(self.errors(result), [error + OLD_NOTIFY])
+                self.assertNotIn("n0tintheoutput", result.stdout + result.stderr, "the value is not shown back")
+                self.assertEqual(self.output(result)["values"], [], "not read as the new form: no notice")
+        # a value no `slack:` would make right gets no such hint
+        self.assertEqual(self.errors(self.resolve(("--notify", "Webhook"), ok=False)), ["引数 --notify の値の形が合わない"])
+
+    @runs(SETTINGS_CALL)
+    def test_a_group_left_undecided(self):  # 「出力」 `unusable`: errors that decide no group are a reason too, never null
+        self.write(self.pc_file, "# auto:task の設定\n- notify: webhook\n- slack-webhook-env: PC_HOOK\n- max-new: 0\n")
+        result = self.resolve(ok=False)
+        self.assertEqual(self.output(result)["values"], [], "the group would come from the wrong file")
+        self.assertEqual(self.output(result)["unusable"], UNDECIDED)
+        self.env["AUTO_TASK_NOTIFY"] = "me"  # a wrong variable of the group beside a right argument
+        try:
+            self.assertEqual(self.output(self.resolve(("--slack-workspace", "Acme"), ok=False))["unusable"], UNDECIDED)
+        finally:
+            del self.env["AUTO_TASK_NOTIFY"]
+        # a group decided above the error is checked as it is: usable, or not with its own reason
+        self.assertIsNone(self.output(self.resolve(("--notify", "none"), ok=False))["unusable"])
+        self.assertEqual(self.output(self.resolve(("--notify", "slack:me"), ok=False))["unusable"], NO_WORKSPACE)
+        os.remove(self.pc_file)
+        self.assertIsNone(self.output(self.resolve())["unusable"], "no error, no notice set: nothing to send")
+
+    @runs(SETTINGS_CALL)
+    def test_places_behind_links(self):  # 「出力」 `redirected`, 決めた方針「書く先の途中のリンク」: where it really goes, told
+        def files(ok: bool | None = True) -> dict:
+            return self.output(self.resolve(ok=ok))["files"]
+
+        def real(path: str) -> str:
+            return os.path.realpath(path)
+
+        def clear() -> None:
+            config = os.path.join(self.home, ".config")
+            if os.path.islink(config):
+                os.remove(config)
+            shutil.rmtree(config, ignore_errors=True)
+
+        kept = os.path.join(self.root, "dotfiles")
+        for linked, parts in (("~/.config", (".config",)), ("ip-auto", (".config", "ip-auto")),
+                              ("<host>", (".config", "ip-auto", HOST)), ("<owner>", (".config", "ip-auto", HOST, OWNER))):
+            with self.subTest(linked=linked):
+                clear()
+                shutil.rmtree(kept, ignore_errors=True)
+                place = os.path.join(self.home, *parts)
+                os.makedirs(os.path.dirname(place), exist_ok=True)
+                os.makedirs(kept)
+                os.symlink(kept, place)
+                found = files()
+                pc_behind = len(parts) <= 2
+                self.assertEqual(found["pc"], {"path": self.pc_file, "state": "redirected", "real": real(self.pc_file)} if pc_behind
+                                 else {"path": self.pc_file, "state": "new"})
+                self.assertEqual(found["repo"], {"path": self.repo_file, "state": "redirected", "real": real(self.repo_file)})
+                self.assertTrue(found["repo"]["real"].startswith(real(kept) + os.sep), "the place the link leads to")
+                # a file behind it: the fingerprint too, the one Step 6 checks
+                self.write(self.repo_file, "# auto:task の設定\n")
+                self.assertEqual(files()["repo"], {"path": self.repo_file, "state": "redirected", "real": real(self.repo_file),
+                                                   "fingerprint": posix_cksum("# auto:task の設定\n".encode())})
+        clear()
+        # a file of more links than one: written there, every name of it would change
+        self.write(self.pc_file, "# auto:task の設定\n- max-new: 2\n")
+        other = os.path.join(self.root, "other-name.md")
+        os.link(self.pc_file, other)
+        self.assertEqual(files()["pc"], {"path": self.pc_file, "state": "redirected", "real": real(self.pc_file),
+                                         "fingerprint": posix_cksum("# auto:task の設定\n- max-new: 2\n".encode()), "hardlink": True})
+        self.assertEqual(self.values(self.resolve())["max-new"], ("PC 全体", "2"), "and it is read as before")
+        os.remove(other)
+        self.assertEqual(files()["pc"]["state"], "exists")
+        # a file that is itself a link stays `linked`, behind a linked directory too
+        os.makedirs(os.path.dirname(self.repo_file))
+        os.symlink(self.pc_file, self.repo_file)
+        self.assertEqual(files()["repo"], {"path": self.repo_file, "state": "linked"})
+
+    @runs(SETTINGS_CALL)
+    def test_a_jq_of_the_persons(self):  # notify.md 「Webhook」: the person's ~/.jq does not bend the checks, the hiding or the paths
+        self.write(self.pc_file, "# auto:task の設定\n- notify: webhook\n- slack-webhook-env: PC_HOOK\n- pick: label:auto\n")
+        self.write(self.repo_file, "# auto:task の設定\n- pick: see https://hooks.slack.com/services/T0/B0/n0tInTheOutput\n")
+        plain = [self.resolve(options=("--lines",), ok=False), self.resolve(("--notify", "me"), ("--max-new", "0"), ok=False)]
+        Path(self.home, ".jq").write_text("def test($re): false; def test($re; $flags): false; def gsub($a; $b): .; def gsub($a; $b; $f): .;\n"
+                                          "def ascii_downcase: .; def sub($a; $b): .; def ltrimstr($x): .; def rtrimstr($x): .;\n", encoding="utf-8")
+        bent = [self.resolve(options=("--lines",), ok=False), self.resolve(("--notify", "me"), ("--max-new", "0"), ok=False)]
+        for before, after in zip(plain, bent):
+            self.assertEqual((after.returncode, self.output(after)), (before.returncode, self.output(before)))
+            self.assertNotIn("n0tInTheOutput", after.stdout + after.stderr, "a URL is hidden still")
+        self.assertIn("リポジトリごとの設定ファイル: 2 行目の pick の値の形が合わない", self.errors(bent[0]))
+
+class Receiver(http.server.BaseHTTPRequestHandler):
+    """A Webhook's receiver on this machine: it records each request and answers with the server's `status`, or, when that is
+    a list, with its statuses in turn (the last one for every request after)."""
+
+    def do_POST(self):
+        body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
+        self.server.received.append({"path": self.path, "type": self.headers.get("Content-Type"), "body": body.decode("utf-8")})
+        statuses = self.server.status if isinstance(self.server.status, list) else [self.server.status]
+        self.send_response(statuses.pop(0) if len(statuses) > 1 else statuses[0])
+        # the body's length, so curl does not read to the end of the connection: Python closes it with no TLS close_notify,
+        # which curl with OpenSSL 3.5 (Alpine's) takes for an error
+        self.send_header("Content-Length", "2")
+        self.end_headers()
+        self.wfile.write(b"ok")
+
+    def log_message(self, *args):
+        pass
+
+
+class TlsServer(http.server.ThreadingHTTPServer):
+    """The receiver over HTTPS (notify.md sends with `--proto '=https'`), with a certificate for hooks.slack.com and 127.0.0.1
+    that only the tests' curl trusts (CURL_CA_BUNDLE). A handshake a test makes fail is no error to print."""
+
+    def handle_error(self, request, client_address):
+        pass
+
+
+WEBHOOK_HOST = "hooks.slack.com"
+CERTIFICATE_CONFIG = f"""[req]
+distinguished_name = dn
+x509_extensions = ext
+prompt = no
+[dn]
+CN = {WEBHOOK_HOST}
+[ext]
+subjectAltName = DNS:{WEBHOOK_HOST}, IP:127.0.0.1
+basicConstraints = critical,CA:TRUE
+keyUsage = critical,digitalSignature,keyCertSign
+extendedKeyUsage = serverAuth
+"""
+
+
+def bare_zsh(case: unittest.TestCase, env: dict[str, str]) -> None:
+    """Skip the subtest it is called in when there is no zsh."""
+    if shutil.which("zsh", path=env["PATH"]) is None:
+        case.skipTest("zsh が無い")
+
+
+@needs("bash", "jq", "curl", "grep", "openssl")
+class NotifyTest(DocCase):
+    """notify.md's 「Webhook」 (docs/specs/2026-12-10-auto-setup.md AC-6, AC-16): the body made with jq, and the command that checks
+    the value's form and only then sends, run as written through bash and through a bare zsh. The value is an Incoming
+    Webhook's URL that only the environment variable holds; curl, after a recorder of its arguments (what `ps` would show),
+    connects for hooks.slack.com to an HTTPS receiver on this machine (the recorder adds `--connect-to` after the command's own
+    arguments: it stands in for the name's address). A `.curlrc` in HOME must not be read, and nothing goes out when the
+    variable is missing or empty. The environment is only what sending needs (`allowed`)."""
+
+    SECRET = "B0AUTO/n0tInAnyOutput"
+    URL = f"https://{WEBHOOK_HOST}/services/T0AUTO/{SECRET}"
+
+    @classmethod
+    def setUpClass(cls):
+        cls.certificates = tempfile.mkdtemp()
+        config = os.path.join(cls.certificates, "openssl.cnf")
+        Path(config).write_text(CERTIFICATE_CONFIG, encoding="utf-8")
+        cls.cert, cls.key = os.path.join(cls.certificates, "cert.pem"), os.path.join(cls.certificates, "key.pem")
+        subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-config", config,
+                        "-keyout", cls.key, "-out", cls.cert], check=True, capture_output=True)
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.certificates, True)
+
+    def setUp(self):
+        super().setUp()
+        self.env = allowed(self.env)
+        self.server = self.serve()
+        self.env["CURL_CA_BUNDLE"] = self.cert
+        # curl as the documents run it, after a recorder of its arguments
+        self.arguments = os.path.join(self.root, "curl-arguments")
+        self.recorder = os.path.join(self.root, "curl-bin")
+        os.makedirs(self.recorder)
+        self.route()
+        self.env["PATH"] = self.recorder + os.pathsep + self.env["PATH"]
+        # a `.curlrc` that would show the request and send to another path, were it read (HOME is also XDG_CONFIG_HOME here)
+        Path(self.env["HOME"], ".curlrc").write_text(
+            f'verbose\nurl = "https://127.0.0.1:{self.server.server_port}/curlrc/T0AUTO/{self.SECRET}"\n', encoding="utf-8")
+        self.text = os.path.join(self.tmp, "notice.txt")
+        self.body = os.path.join(self.tmp, "body.json")
+
+    def serve(self, port: int = 0) -> TlsServer:
+        """A receiver over HTTPS on this machine (on `port`, or on a free one), answering 200 until told otherwise."""
+        server = TlsServer(("127.0.0.1", port), Receiver)
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.load_cert_chain(self.cert, self.key)
+        server.socket = context.wrap_socket(server.socket, server_side=True)
+        server.received, server.status = [], 200
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        return server
+
+    def route(self, plain: int | None = None) -> None:
+        """The recorder: it writes down curl's arguments, then runs curl with them, hooks.slack.com's HTTPS (and its plain HTTP,
+        when `plain` is given) going to the receivers on this machine."""
+        targets = [f"{WEBHOOK_HOST}:443:127.0.0.1:{self.server.server_port}"] + ([f"{WEBHOOK_HOST}:80:127.0.0.1:{plain}"] if plain else [])
+        Path(self.recorder, "curl").write_text(f'#!/bin/sh\nprintf \'%s\\n\' "$*" >> {shlex.quote(self.arguments)}\n'
+                                               f'exec {shlex.quote(shutil.which("curl"))} "$@"'
+                                               + "".join(f" --connect-to {target}" for target in targets) + "\n", encoding="utf-8")
+        os.chmod(os.path.join(self.recorder, "curl"), 0o755)
+
+    def called(self) -> str:
+        return Path(self.arguments).read_text(encoding="utf-8") if os.path.exists(self.arguments) else ""
+
+    def make_body(self, text: str) -> dict:
+        Path(self.text).write_text(text, encoding="utf-8")
+        self.sh(NOTIFY_BODY, {"通知の文のファイル": sq(self.text), "本文のファイル": sq(self.body)})
+        return json.loads(Path(self.body).read_text(encoding="utf-8"))
+
+    def send(self, name: str, ok: bool, shell: str = "bash") -> subprocess.CompletedProcess:
+        before = self.called()
+        result = self.sh(NOTIFY_SEND, {"本文のファイル": sq(self.body), "環境変数の名前": name}, ok=ok, shell=shell)
+        for output in (result.stdout, result.stderr):  # curl may name the host; the path is the key
+            self.assertNotIn(self.SECRET, output)
+            self.assertNotIn("T0AUTO", output)
+        self.assertNotIn("> POST", result.stderr, "no `verbose` from a .curlrc")
+        called = self.called()[len(before):]
+        self.assertNotIn("T0AUTO", called, "the URL is never one of curl's arguments")
+        self.assertNotIn("://", called)
+        return result
+
+    @runs(NOTIFY_BODY, NOTIFY_SEND)
+    def test_the_text_arrives(self):  # AC-6: {"text": <the notice>} as JSON, and `200` when it went through
+        body = self.make_body("[auto:task] octo/hello-world\n止めた: #12 <!channel> & <https://x.example|x>\n")
+        # 「外の文」: Slack reads &, < and > as markup, so a mention or a link from the text outside becomes plain text
+        self.assertEqual(body, {"text": "[auto:task] octo/hello-world\n止めた: #12 &lt;!channel&gt; &amp; &lt;https://x.example|x&gt;"})
+        self.env["SLACK_WEBHOOK_TEAM"] = self.URL
+        for shell in ("bash", "zsh"):  # a bare zsh takes an unquoted `=https` for a command's path: the command quotes it
+            with self.subTest(shell=shell):
+                if shell == "zsh":
+                    bare_zsh(self, self.env)
+                count = len(self.server.received)
+                self.assertEqual(self.send("SLACK_WEBHOOK_TEAM", ok=True, shell=shell).stdout, "200\n")
+                self.assertEqual(self.server.received[count:], [{"path": f"/services/T0AUTO/{self.SECRET}", "type": "application/json",
+                                                                 "body": Path(self.body).read_text(encoding="utf-8")}],
+                                 "one request, not the .curlrc's")
+                self.assertEqual(json.loads(self.server.received[-1]["body"]), body)
+        self.assertTrue(self.called(), "curl was run")
+        self.env["MY_TEAM_HOOK"] = self.URL  # slack-webhook-env names another variable
+        del self.env["SLACK_WEBHOOK_TEAM"]
+        count = len(self.server.received)
+        self.assertEqual(self.send("MY_TEAM_HOOK", ok=True).stdout, "200\n")
+        self.assertEqual(len(self.server.received), count + 1)
+
+    @runs(NOTIFY_BODY, NOTIFY_SEND)
+    def test_a_missing_or_empty_variable_sends_nothing(self):  # AC-6: the failure shows, and nothing reaches the receiver
+        self.make_body("[auto:task] octo/hello-world\n")
+        for shell in ("bash", "zsh"):
+            for value in (None, ""):
+                with self.subTest(shell=shell, value=value):
+                    if shell == "zsh":
+                        bare_zsh(self, self.env)
+                    self.env.pop("SLACK_WEBHOOK_TEAM", None)
+                    if value is not None:
+                        self.env["SLACK_WEBHOOK_TEAM"] = value
+                    before = self.called()
+                    result = self.send("SLACK_WEBHOOK_TEAM", ok=False, shell=shell)
+                    # the check fails, so nothing is printed: no status, which tells it from a failure of sending
+                    self.assertEqual((result.returncode, result.stdout, result.stderr), (1, "", ""))
+                    self.assertEqual(self.called(), before, "curl is not even run")
+                    self.assertEqual(self.server.received, [], "and no .curlrc's URL is sent to instead")
+
+    @runs(NOTIFY_BODY, NOTIFY_SEND)
+    def test_a_refusal_is_not_sent(self):  # a status the receiver refuses with, plain HTTP, and a receiver that is gone fail
+        self.make_body("[auto:task] octo/hello-world\n")
+        self.env["SLACK_WEBHOOK_TEAM"] = self.URL
+        self.server.status = 404  # a refusal that is no passing failure is not sent again
+        self.assertEqual(self.send("SLACK_WEBHOOK_TEAM", ok=False).stdout, "404\n", "a failure of sending shows its status")
+        self.assertEqual(len(self.server.received), 1, "sent once")
+        # a passing failure (503: the receiver is busy) is sent again, and the notice arrives; the status printed is the last one's
+        self.server.status = [503, 200]
+        self.assertEqual(self.send("SLACK_WEBHOOK_TEAM", ok=True).stdout, "200\n")
+        self.assertEqual(len(self.server.received), 3)
+        self.server.status = 200
+        plain = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Receiver)  # a receiver that would take plain HTTP
+        plain.received, plain.status = [], 200
+        threading.Thread(target=plain.serve_forever, daemon=True).start()
+        self.addCleanup(plain.server_close)
+        self.addCleanup(plain.shutdown)
+        self.route(plain=plain.server_port)
+        self.env["SLACK_WEBHOOK_TEAM"] = f"http://{WEBHOOK_HOST}/services/T0AUTO/{self.SECRET}"
+        self.assertEqual(self.send("SLACK_WEBHOOK_TEAM", ok=False).stdout, "", "not the form, so not sent: never over plain HTTP")
+        self.assertEqual(plain.received, [], "nothing went out unencrypted")
+        del self.env["CURL_CA_BUNDLE"]
+        self.env["SLACK_WEBHOOK_TEAM"] = self.URL
+        self.send("SLACK_WEBHOOK_TEAM", ok=False)  # a certificate curl does not trust
+        self.assertEqual(len(self.server.received), 3, "only the three sent with a status reached it")
+        self.server.shutdown()
+        self.server.server_close()
+        self.env["CURL_CA_BUNDLE"] = self.cert
+        # a refused connection is sent again too: a receiver back within the first wait (curl waits a second) gets the notice
+        port, back = self.server.server_port, []
+        timer = threading.Timer(0.3, lambda: back.append(self.serve(port)))
+        timer.start()
+        self.addCleanup(timer.cancel)
+        self.assertEqual(self.send("SLACK_WEBHOOK_TEAM", ok=True).stdout, "200\n")
+        timer.join()
+        self.assertEqual(len(back[0].received), 1, "it arrived, once")
+        back[0].shutdown()
+        back[0].server_close()
+        self.assertEqual(self.send("SLACK_WEBHOOK_TEAM", ok=False).stdout, "000\n", "a receiver that is gone, after every try")
+
+
+class NotifyTextTest(DocCase):
+    """notify.md, what needs neither curl nor a receiver (docs/specs/2026-12-10-auto-setup.md AC-16): the connector's text with
+    what Slack would read as a mention or a link made plain, and the sending command's check of the value's form, run with a
+    stand-in for curl that only writes down that it ran and the configuration it was given on stdin."""
+
+    @needs("bash", "jq")
+    @runs(NOTIFY_CONNECTOR)
+    def test_the_connectors_text(self):  # 「外の文」: what Slack would read as a mention or a link, made full-width
+        text = os.path.join(self.tmp, "notice.txt")
+        Path(text).write_text("[auto:task] octo/hello-world\n止めた: <!channel> @here [見て](https://x.example) <https://x.example|x>\n",
+                              encoding="utf-8")
+        result = self.sh(NOTIFY_CONNECTOR, {"通知の文のファイル": sq(text)})
+        self.assertEqual(result.stdout, "［auto:task］ octo/hello-world\n止めた: ＜!channel＞ ＠here ［見て］(https://x.example) ＜https://x.example|x＞\n")
+
+    @needs("bash", "jq")
+    @runs(NOTIFY_CONNECTOR, NOTIFY_BODY)
+    def test_a_jq_of_the_persons(self):  # 「Webhook」: a ~/.jq that redefines gsub does not leave a mention or a link in the text
+        Path(self.env["HOME"], ".jq").write_text("def gsub($a; $b): .; def gsub($a; $b; $f): .; def rtrimstr($x): .;\n", encoding="utf-8")
+        text, body = os.path.join(self.tmp, "notice.txt"), os.path.join(self.tmp, "body.json")
+        Path(text).write_text("止めた: <!channel> @here [見て] & <https://x.example|x>\n", encoding="utf-8")
+        self.assertEqual(self.sh(NOTIFY_CONNECTOR, {"通知の文のファイル": sq(text)}).stdout, "止めた: ＜!channel＞ ＠here ［見て］ & ＜https://x.example|x＞\n")
+        self.sh(NOTIFY_BODY, {"通知の文のファイル": sq(text), "本文のファイル": sq(body)})
+        self.assertEqual(json.loads(Path(body).read_text(encoding="utf-8")),
+                         {"text": "止めた: &lt;!channel&gt; @here [見て] &amp; &lt;https://x.example|x&gt;"})
+
+    @needs("bash", "zsh", "jq")
+    @runs(NOTIFY_BODY)
+    def test_a_shell_with_noclobber(self):  # the body file is made by mktemp first, so `>` would fail in a shell with noclobber
+        text, body = os.path.join(self.tmp, "notice.txt"), os.path.join(self.tmp, "body.json")
+        Path(text).write_text("止めた\n", encoding="utf-8")
+        for shell in ("bash", "zsh"):
+            with self.subTest(shell=shell):
+                Path(body).write_text("", encoding="utf-8")  # as mktemp leaves it
+                table = {"通知の文のファイル": sq(text), "本文のファイル": sq(body)}
+                if shell == "bash":
+                    self.sh(NOTIFY_BODY, table, aliases="set -o noclobber")
+                else:
+                    line = fill(NOTIFY_BODY[1], table)
+                    subprocess.run(["zsh", "-f", "-o", "noclobber", "-c", line], env=self.env, check=True, capture_output=True, timeout=60)
+                    self._ran.add(NOTIFY_BODY)
+                self.assertEqual(json.loads(Path(body).read_text(encoding="utf-8")), {"text": "止めた"})
+
+    @needs("bash", "grep")
+    @runs(NOTIFY_SEND)
+    def test_the_form_of_the_value(self):  # only an Incoming Webhook's URL is sent, and nothing of another value is shown
+        stand_in = os.path.join(self.root, "curl-bin")
+        config, ran = os.path.join(self.root, "curl-config"), os.path.join(self.root, "curl-ran")
+        os.makedirs(stand_in)
+        Path(stand_in, "curl").write_text(f"#!/bin/sh\ncat > {shlex.quote(config)}\necho ran >> {shlex.quote(ran)}\necho 200\n", encoding="utf-8")
+        os.chmod(os.path.join(stand_in, "curl"), 0o755)
+        self.env = allowed(self.env)
+        self.env["PATH"] = stand_in + os.pathsep + self.env["PATH"]
+        body = os.path.join(self.tmp, "body.json")
+        Path(body).write_text('{"text": "x"}', encoding="utf-8")
+        good = ["https://hooks.slack.com/services/T0123ABC/B0456DEF/abcDEF123xyz"]
+        bad = [None, "", "http://hooks.slack.com/services/T0/B0/abc", "https://hooks.slack.com/workflows/T0/A0/1/abc",
+               "https://hooks.slack.com.example/services/T0/B0/abc", "https://hooks.slack.com/services/T0/B0/abc\nverbose",
+               # a `"` and a line end would add a line of curl's configuration, were the value sent unchecked
+               'https://hooks.slack.com/services/T0/B0/abc"\noutput = "n0tInAnyOutput', 'https://hooks.slack.com/services/T0/B0/abc"',
+               " https://hooks.slack.com/services/T0/B0/abc", "ghp_n0tInAnyOutput", "https://127.0.0.1:8443/services/T0/B0/abc"]
+        # the person's grep settings (GREP_OPTIONS, which macOS's grep reads: `-v` turns the check round), locale and a shell
+        # function named grep (Claude Code's shell has one) do not change the check
+        persons = ((None, None), ("GREP_OPTIONS", "-v"), ("GREP_OPTIONS", "--color=always"), ("LC_ALL", "tr_TR.UTF-8"),
+                   ("function", "grep() { return 0; }"))
+        plain = dict(self.env)
+        for shell in ("bash", "zsh"):
+            for person, setting in persons:
+                if person == "function" and shell == "zsh":
+                    continue  # a bare zsh is given no definitions before the command
+                for value in good + bad:
+                    with self.subTest(shell=shell, person=person, setting=setting, value=value):
+                        self.env = dict(plain)
+                        if person not in (None, "function"):
+                            self.env[person] = setting
+                        if shell == "zsh":
+                            bare_zsh(self, self.env)
+                        if value is not None:
+                            self.env["SLACK_WEBHOOK_TEAM"] = value
+                        for path in (config, ran):
+                            if os.path.exists(path):
+                                os.remove(path)
+                        result = self.sh(NOTIFY_SEND, {"本文のファイル": sq(body), "環境変数の名前": "SLACK_WEBHOOK_TEAM"}, ok=value in good,
+                                         shell=shell, aliases=setting if person == "function" else None)
+                        self.check_sent(result, value in good, value, config, ran)
+
+    def check_sent(self, result: subprocess.CompletedProcess, sent: bool, value: str | None, config: str, ran: str) -> None:
+        if sent:
+            self.assertEqual(result.stdout, "200\n")
+            self.assertEqual(Path(config).read_text(encoding="utf-8"), f'url = "{value}"\n', "the URL goes to curl on stdin")
+        else:
+            self.assertEqual((result.stdout, result.stderr), ("", ""), "the value is never shown")
+            self.assertFalse(os.path.exists(ran), "nothing is sent unless the check passes")
+
+
+@needs("bash")
+class SetupWriteTest(DocCase):
+    """setup/SKILL.md's Step 6 (docs/specs/2026-12-10-auto-setup.md AC-11): a new file is 600 and a new directory 700, whatever
+    the caller's umask; a file and a directory that are there keep theirs; the draft is gone after; and the person's aliases
+    (`cp -i`, `rm -i`) neither stop the overwrite of a file that is there nor keep the draft. Each command checks right before it
+    puts the file in place: the new one that no file has appeared, the update that the file is no link and still has the
+    fingerprint Step 1 kept; otherwise nothing is written, the draft is kept, and no temporary file is left. The paths are the
+    ones the script gives in `files` (SetupFlowTest runs the two together)."""
+
+    ALIASES = "alias cp='cp -i' rm='rm -i' mv='mv -i' ln='ln -s' mkdir='mkdir -v' dirname='dirname -z' cat='cat -n' cksum='cksum -o 3'"
+    TEXT = "# auto:task の設定\n\n- notify: webhook\n"
+    OLD = "# auto:task の設定\n- notify: none\n"
+    PLACES = ((".config", "ip-auto", "config.md"), (".config", "ip-auto", HOST, OWNER, f"{REPO_NAME}.md"))
+
+    def setUp(self):
+        super().setUp()
+        self.home = self.env["HOME"]
+        self.draft = os.path.join(self.tmp, "draft.md")
+        before = os.umask(0o022)  # an open umask, so only the command's own keeps others out
+        self.addCleanup(os.umask, before)
+
+    def table(self, parts: tuple[str, ...], fingerprint: str | None = None) -> dict[str, str]:
+        found = {"下書きのファイル": sq(self.draft), "書く先のパス": sq(os.path.join(self.home, *parts))}
+        return found if fingerprint is None else {**found, "指紋": sq(fingerprint)}
+
+    def mode(self, *parts: str) -> int:
+        return os.stat(os.path.join(self.home, *parts)).st_mode & 0o777
+
+    def draw(self) -> None:
+        Path(self.draft).write_text(self.TEXT, encoding="utf-8")
+
+    def nothing_left(self, parts: tuple[str, ...]) -> None:
+        """No temporary file of the command (nor the third's copy of what was there) is left beside the place."""
+        self.assertFalse(os.path.lexists(os.path.join(self.home, *parts) + ".auto-setup"))
+        self.assertFalse(os.path.lexists(os.path.join(self.home, *parts) + ".auto-setup-old"))
+
+    @runs(SETUP_WRITE)
+    def test_new_ones_are_private(self):
+        for parts in self.PLACES:
+            self.draw()
+            self.sh(SETUP_WRITE, self.table(parts), aliases=self.ALIASES)
+            self.assertFalse(os.path.exists(self.draft), "the draft is removed once it is in place")
+            self.nothing_left(parts)
+        for parts, mode in (((".config",), 0o700), ((".config", "ip-auto"), 0o700), ((".config", "ip-auto", "config.md"), 0o600),
+                            ((".config", "ip-auto", HOST), 0o700), ((".config", "ip-auto", HOST, OWNER), 0o700),
+                            ((".config", "ip-auto", HOST, OWNER, f"{REPO_NAME}.md"), 0o600)):
+            with self.subTest(path="/".join(parts)):
+                self.assertEqual(oct(self.mode(*parts)), oct(mode))
+        for parts in self.PLACES:
+            self.assertEqual(Path(self.home, *parts).read_text(encoding="utf-8"), self.TEXT)
+            self.assertFalse(os.path.islink(os.path.join(self.home, *parts)))
+
+    @runs(SETUP_WRITE)
+    def test_a_file_that_appeared(self):  # `new` in Step 1, and a file there by the time it writes: it is not written over
+        for parts in self.PLACES:
+            for what in ("a file", "a link", "a directory"):
+                with self.subTest(path="/".join(parts), what=what):
+                    target = os.path.join(self.home, *parts)
+                    os.makedirs(os.path.dirname(target), exist_ok=True)
+                    if what == "a file":
+                        Path(target).write_text(self.OLD, encoding="utf-8")
+                    elif what == "a link":
+                        os.symlink(os.path.join(self.root, "nowhere"), target)
+                    else:
+                        os.makedirs(target)
+                    self.draw()
+                    self.sh(SETUP_WRITE, self.table(parts), aliases=self.ALIASES, ok=False)
+                    if what == "a file":
+                        self.assertEqual(Path(target).read_text(encoding="utf-8"), self.OLD)
+                    elif what == "a link":
+                        self.assertFalse(os.path.exists(os.path.join(self.root, "nowhere")), "nothing written where the link points")
+                    else:
+                        self.assertEqual(os.listdir(target), [], "nothing put inside it")
+                    self.assertTrue(os.path.exists(self.draft), "the draft is kept: the person starts again from Step 1")
+                    self.nothing_left(parts)
+                    if what == "a directory":
+                        os.rmdir(target)
+                    else:
+                        os.remove(target)
+
+    @runs(SETUP_UPDATE)
+    def test_existing_ones_keep_their_mode(self):  # and are overwritten with the person's aliases, which would ask first
+        os.makedirs(os.path.join(self.home, ".config", "ip-auto", HOST, OWNER), mode=0o755)
+        for parts in ((".config",), (".config", "ip-auto"), (".config", "ip-auto", HOST), (".config", "ip-auto", HOST, OWNER)):
+            os.chmod(os.path.join(self.home, *parts), 0o755)
+        for parts in self.PLACES:
+            for mode in (0o644, 0o640, 0o600):
+                with self.subTest(path="/".join(parts), mode=oct(mode)):
+                    target = Path(self.home, *parts)
+                    target.write_text(self.OLD, encoding="utf-8")
+                    os.chmod(target, mode)
+                    self.draw()
+                    os.chmod(self.draft, 0o400)  # `rm -i` would also ask before it removes a file it cannot write
+                    result = self.sh(SETUP_UPDATE, self.table(parts, posix_cksum(self.OLD.encode())), aliases=self.ALIASES)
+                    self.assertNotIn("overwrite", result.stderr)
+                    self.assertEqual(target.read_text(encoding="utf-8"), self.TEXT, "the alias did not ask, and the file was replaced")
+                    self.assertFalse(os.path.exists(self.draft), "nor did it keep the draft")
+                    self.assertEqual(oct(self.mode(*parts)), oct(mode), "the file's own mode, not the temporary file's")
+                    self.nothing_left(parts)
+        self.assertEqual(oct(self.mode(".config", "ip-auto")), oct(0o755))
+
+    @runs(SETUP_UPDATE)
+    def test_a_file_changed_since_step_1(self):  # its fingerprint is not the one Step 1 kept: it is not written over
+        for parts in self.PLACES:
+            with self.subTest(path="/".join(parts)):
+                target = Path(self.home, *parts)
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text(self.OLD + "- max-new: 2\n", encoding="utf-8")  # changed by hand after Step 1 read OLD
+                self.draw()
+                result = self.sh(SETUP_UPDATE, self.table(parts, posix_cksum(self.OLD.encode())), aliases=self.ALIASES, ok=False)
+                self.assertEqual((result.stdout, result.stderr), ("", ""))
+                self.assertEqual(target.read_text(encoding="utf-8"), self.OLD + "- max-new: 2\n")
+                self.assertTrue(os.path.exists(self.draft))
+                self.nothing_left(parts)
+
+    @runs(SETUP_WRITE, SETUP_UPDATE)
+    def test_in_zsh(self):  # Claude Code's shell may be zsh: noclobber, `>|` and the checks work there as in bash
+        bare_zsh(self, self.env)
+        parts = self.PLACES[1]
+        target = Path(self.home, *parts)
+        self.draw()
+        self.sh(SETUP_WRITE, self.table(parts), shell="zsh")
+        self.assertEqual((target.read_text(encoding="utf-8"), oct(self.mode(*parts))), (self.TEXT, oct(0o600)))
+        self.draw()
+        self.sh(SETUP_WRITE, self.table(parts), shell="zsh", ok=False)  # it is there now
+        os.chmod(target, 0o640)
+        Path(self.draft).write_text(self.OLD, encoding="utf-8")
+        self.sh(SETUP_UPDATE, self.table(parts, posix_cksum(b"x")), shell="zsh", ok=False)  # not the fingerprint it has
+        self.sh(SETUP_UPDATE, self.table(parts, posix_cksum(self.TEXT.encode())), shell="zsh")
+        self.assertEqual((target.read_text(encoding="utf-8"), oct(self.mode(*parts))), (self.OLD, oct(0o640)))
+        self.nothing_left(parts)
+
+    @runs(SETUP_WRITE, SETUP_UPDATE)
+    def test_a_temporary_file_left_from_before(self):  # someone else's (or a stopped run's): not used, not removed, nothing written
+        for parts in self.PLACES:
+            for command, before in ((SETUP_WRITE, None), (SETUP_UPDATE, self.OLD)):
+                with self.subTest(path="/".join(parts), command=command[1][:20]):
+                    target = Path(self.home, *parts)
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    if before is not None:
+                        target.write_text(before, encoding="utf-8")
+                    left = Path(str(target) + ".auto-setup")
+                    left.write_text("left\n", encoding="utf-8")
+                    self.draw()
+                    self.sh(command, self.table(parts, None if before is None else posix_cksum(before.encode())), aliases=self.ALIASES, ok=False)
+                    self.assertEqual(left.read_text(encoding="utf-8"), "left\n")
+                    self.assertEqual(target.read_text(encoding="utf-8") if target.exists() else None, before)
+                    self.assertTrue(os.path.exists(self.draft))
+                    left.unlink()
+                    if before is not None:
+                        target.unlink()
+
+    @runs(SETUP_UPDATE)
+    def test_a_link_is_not_replaced(self):  # a file that became a link (dotfiles) after Step 1: neither the link nor its file changes
+        kept = os.path.join(self.root, "dotfiles.md")
+        Path(kept).write_text(self.OLD, encoding="utf-8")
+        for parts in self.PLACES:
+            with self.subTest(path="/".join(parts)):
+                target = os.path.join(self.home, *parts)
+                os.makedirs(os.path.dirname(target), exist_ok=True)
+                os.symlink(kept, target)
+                self.draw()
+                self.sh(SETUP_UPDATE, self.table(parts, posix_cksum(self.OLD.encode())), aliases=self.ALIASES, ok=False)
+                self.assertTrue(os.path.islink(target), "still the person's link")
+                self.assertEqual(Path(kept).read_text(encoding="utf-8"), self.OLD, "and what it points at is as it was")
+                self.assertTrue(os.path.exists(self.draft))
+                self.nothing_left(parts)
+                os.remove(target)
+
+
+    @runs(SETUP_WRITE, SETUP_UPDATE, SETUP_IN_PLACE)
+    def test_a_draft_that_cannot_be_read(self):  # a failure after the temporary file is made: it is removed, nothing is written
+        for parts in self.PLACES:
+            for command, before in ((SETUP_WRITE, None), (SETUP_UPDATE, self.OLD), (SETUP_IN_PLACE, self.OLD)):
+                with self.subTest(path="/".join(parts), command=command[1][:60]):
+                    target = Path(self.home, *parts)
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    if before is not None:
+                        target.write_text(before, encoding="utf-8")
+                    self.draw()
+                    os.chmod(self.draft, 0)  # `cat` of the draft fails
+                    self.sh(command, self.table(parts, None if before is None else posix_cksum(before.encode())), aliases=self.ALIASES, ok=False)
+                    os.chmod(self.draft, 0o600)
+                    self.nothing_left(parts)
+                    self.assertEqual(target.read_text(encoding="utf-8") if target.exists() else None, before)
+                    self.assertTrue(os.path.exists(self.draft), "the draft is kept")
+                    if before is not None:
+                        target.unlink()
+
+    @runs(SETUP_IN_PLACE)
+    def test_a_file_of_more_links(self):  # Step 6's third: written in place, so every name of it has what was said yes to
+        for parts in self.PLACES:
+            with self.subTest(path="/".join(parts)):
+                target = Path(self.home, *parts)
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text(self.OLD, encoding="utf-8")
+                os.chmod(target, 0o640)
+                other = Path(self.root, "other-name.md")
+                os.link(target, other)
+                # not the fingerprint it has, or a temporary file there: nothing written, the other name as it was
+                self.draw()
+                self.sh(SETUP_IN_PLACE, self.table(parts, posix_cksum(b"x")), aliases=self.ALIASES, ok=False)
+                left = Path(str(target) + ".auto-setup")
+                left.write_text("left\n", encoding="utf-8")
+                self.sh(SETUP_IN_PLACE, self.table(parts, posix_cksum(self.OLD.encode())), aliases=self.ALIASES, ok=False)
+                self.assertEqual((left.read_text(encoding="utf-8"), other.read_text(encoding="utf-8")), ("left\n", self.OLD))
+                left.unlink()
+                # a copy of what was there, left from before: not used, not removed, nothing written
+                old = Path(str(target) + ".auto-setup-old")
+                old.write_text("kept\n", encoding="utf-8")
+                self.sh(SETUP_IN_PLACE, self.table(parts, posix_cksum(self.OLD.encode())), aliases=self.ALIASES, ok=False)
+                self.assertEqual((old.read_text(encoding="utf-8"), other.read_text(encoding="utf-8")), ("kept\n", self.OLD))
+                self.assertFalse(os.path.lexists(str(target) + ".auto-setup"))
+                old.unlink()
+                self.sh(SETUP_IN_PLACE, self.table(parts, posix_cksum(self.OLD.encode())), aliases=self.ALIASES)
+                self.assertEqual((target.read_text(encoding="utf-8"), other.read_text(encoding="utf-8")), (self.TEXT, self.TEXT))
+                self.assertTrue(os.path.samefile(target, other), "still one file")
+                self.assertEqual(oct(self.mode(*parts)), oct(0o640))
+                self.assertFalse(os.path.exists(self.draft))
+                self.nothing_left(parts)
+                other.unlink()
+                # a link in its place since Step 1: neither it nor its file changes
+                kept = Path(self.root, "dotfiles.md")
+                kept.write_text(self.OLD, encoding="utf-8")
+                target.unlink()
+                os.symlink(kept, target)
+                self.draw()
+                self.sh(SETUP_IN_PLACE, self.table(parts, posix_cksum(self.OLD.encode())), aliases=self.ALIASES, ok=False)
+                self.assertEqual((os.path.islink(target), kept.read_text(encoding="utf-8")), (True, self.OLD))
+                self.nothing_left(parts)
+                target.unlink()
+
+    @runs(SETUP_IN_PLACE)
+    def test_a_write_in_place_that_fails_half_way(self):  # Step 6's third: the shared content is put back, or kept beside it
+        # a stand-in for `cat` first on PATH (`command` skips aliases and functions, not PATH): it writes part of a file and
+        # fails when that file is one of FAIL_CAT_1 and FAIL_CAT_2, as a full disk or a lost mount would; any other, as `cat`
+        real = shutil.which("cat", path=self.env["PATH"])
+        tools = os.path.join(self.root, "half-cat")
+        os.makedirs(tools)
+        Path(tools, "cat").write_text('#!/bin/sh\nfor last; do :; done\nif [ "$last" = "$FAIL_CAT_1" ] || [ "$last" = "$FAIL_CAT_2" ]; then\n'
+                                      f'  printf half; exit 1\nfi\nexec {shlex.quote(real)} "$@"\n', encoding="utf-8")
+        # and a `cp` that takes away the right to write the file it copied from when that is LOCK_AFTER_CP (as a person could,
+        # between the check and the write): the write then cannot open it, and nothing of the shared content changes
+        Path(tools, "cp").write_text(f'#!/bin/sh\n{shlex.quote(shutil.which("cp", path=self.env["PATH"]))} "$@" || exit\n'
+                                     'for arg; do [ "$arg" != "$LOCK_AFTER_CP" ] || chmod 0440 "$arg"; done\n', encoding="utf-8")
+        os.chmod(os.path.join(tools, "cp"), 0o755)
+        os.chmod(os.path.join(tools, "cat"), 0o755)
+        self.env["PATH"] = tools + os.pathsep + self.env["PATH"]
+        for parts in self.PLACES:
+            # put back; not put back; (None) not opened, so nothing written and nothing to put back (a write back would fail too)
+            for restore in (True, False) + ((None,) if os.geteuid() != 0 else ()):
+                with self.subTest(path="/".join(parts), restore=restore):
+                    target = Path(self.home, *parts)
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    target.write_text(self.OLD, encoding="utf-8")
+                    os.chmod(target, 0o640)
+                    other = Path(self.root, "other-name.md")
+                    os.link(target, other)
+                    copy = Path(str(target) + ".auto-setup-old")
+                    written = str(target) + ".auto-setup"  # the write of the new content into the shared file
+                    self.env["FAIL_CAT_1"] = "" if restore is None else written
+                    self.env["LOCK_AFTER_CP"] = str(target) if restore is None else ""
+                    self.env["FAIL_CAT_2"] = "" if restore is not False else str(copy)  # and the write back of what was there
+                    self.draw()
+                    try:
+                        result = self.sh(SETUP_IN_PLACE, self.table(parts, posix_cksum(self.OLD.encode())), aliases=self.ALIASES, ok=False)
+                    finally:
+                        os.chmod(target, 0o640)
+                    self.assertTrue(os.path.samefile(target, other), "written in place, never replaced")
+                    self.assertTrue(os.path.exists(self.draft), "the draft is kept to start again from")
+                    self.assertFalse(os.path.lexists(str(target) + ".auto-setup"))
+                    if restore is not False:
+                        self.assertEqual((target.read_text(encoding="utf-8"), other.read_text(encoding="utf-8")), (self.OLD, self.OLD),
+                                         "what was there is back (or never left), under every name")
+                        self.assertFalse(os.path.lexists(copy), "the copy goes once it is back (or was never needed)")
+                        # not told as broken; a write that could not open the file has the shell's own line, nothing else
+                        self.assertRegex(result.stderr, r"\A\Z" if restore else rf"\A[^\n]*{re.escape(str(target))}: Permission denied\n\Z")
+                    else:
+                        self.assertEqual(target.read_text(encoding="utf-8"), "half", "the shared content is broken")
+                        self.assertEqual(copy.read_text(encoding="utf-8"), self.OLD, "and what was there is kept beside it")
+                        self.assertEqual(oct(os.stat(copy).st_mode & 0o777), oct(0o640), "copied with its mode")
+                        self.assertIn(f"前の中身: {copy}\n", result.stderr, "its path is told")
+                        copy.unlink()
+                    other.unlink()
+                    target.unlink()
+        del self.env["FAIL_CAT_1"], self.env["FAIL_CAT_2"], self.env["LOCK_AFTER_CP"]
+
+    @runs(SETUP_IN_PLACE)
+    def test_a_file_of_more_links_that_cannot_be_written(self):  # Step 6's third: told, nothing made, and the content not called broken
+        if os.geteuid() == 0:
+            self.skipTest("root は読み取り専用のファイルにも書ける")
+        for parts in self.PLACES:
+            with self.subTest(path="/".join(parts)):
+                target = Path(self.home, *parts)
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text(self.OLD, encoding="utf-8")
+                other = Path(self.root, "other-name.md")
+                os.link(target, other)
+                os.chmod(target, 0o440)
+                self.draw()
+                try:
+                    result = self.sh(SETUP_IN_PLACE, self.table(parts, posix_cksum(self.OLD.encode())), aliases=self.ALIASES, ok=False)
+                finally:
+                    os.chmod(target, 0o640)
+                self.assertEqual(result.stderr, f"auto:setup: 書く先に書く権限が無い: {target}\n")
+                self.assertEqual((target.read_text(encoding="utf-8"), other.read_text(encoding="utf-8")), (self.OLD, self.OLD))
+                self.assertTrue(os.path.exists(self.draft), "the draft is kept")
+                self.nothing_left(parts)
+                other.unlink()
+                target.unlink()
+
+
+@needs("bash", "git", "find", "cksum", "jq")
+class SetupFlowTest(SettingsRun):
+    """setup/SKILL.md around the script (docs/specs/2026-12-10-auto-setup.md AC-11): where Step 6 writes is the script's `files`,
+    never a path put together, and only a place that is `new` or `exists`; what it wrote is read back by the next run. A file
+    named in other case (`Octo/Hello-World.md`, written by hand) stops it before it writes, on a file system that tells case
+    apart and on macOS's, where the lower-case path opens that very file; Step 1's command renames it, on both."""
+
+    TEXT = "# auto:task の設定\n\n- max-new: 4\n"
+
+    def check(self, tier: str, *options: str, ok: bool | None = True) -> tuple[str, dict]:
+        """Step 4: a draft checked by the script; the draft's file and the output."""
+        draft = os.path.join(self.tmp, "draft.md")
+        Path(draft).write_text(self.TEXT, encoding="utf-8")
+        return draft, self.output(self.resolve(options=(*options, f"--draft {tier} '{sq(draft)}'"), ok=ok))
+
+    def write_to(self, draft: str, place: dict) -> None:
+        """Step 6: the draft, put where `files` says, with the command for its state (and the fingerprint of one that exists)."""
+        table = {"下書きのファイル": sq(draft), "書く先のパス": sq(place["path"])}
+        if place["state"] == "new":
+            self.sh(SETUP_WRITE, table)
+        else:
+            self.assertEqual(place["state"], "exists")
+            self.sh(SETUP_UPDATE, {**table, "指紋": sq(place["fingerprint"])})
+        self.assertFalse(os.path.exists(draft))
+
+    @runs(SETTINGS_CALL, SETUP_WRITE, SETUP_UPDATE)
+    def test_what_is_written_is_read_back(self):  # Step 6: the written file is in the next run's `read`, as the tier's file
+        for tier, start, origin, options, source in (
+            ("pc", None, f"{URL}.git", (), "PC 全体"),
+            ("repo", None, f"{URL}.git", (), "リポジトリごと"),
+            ("repo", "# auto:task の設定\n- max-new: 2\n", "https://GitHub.example/Octo/Hello-World.git", (), "リポジトリごと"),
+            ("pc", "# auto:task の設定\n- max-new: 2\n", None, ("--setup-pc",), "PC 全体"),
+        ):
+            with self.subTest(tier=tier, start=start, origin=origin):
+                shutil.rmtree(os.path.join(self.home, ".config"), ignore_errors=True)
+                self.origin(origin)
+                place = self.pc_file if tier == "pc" else self.repo_file
+                if start is not None:
+                    self.write(place, start)
+                draft, found = self.check(tier, *options)
+                self.assertEqual(found["files"][tier], {"path": place, "state": "new"} if start is None else
+                                 {"path": place, "state": "exists", "fingerprint": posix_cksum(start.encode())})
+                self.write_to(draft, found["files"][tier])
+                after = self.resolve(options=options)  # without the draft
+                read = self.output(after)
+                self.assertIn(self.shown(place), read["read"])
+                self.assertEqual((read["files"][tier], read["errors"]),
+                                 ({"path": place, "state": "exists", "fingerprint": posix_cksum(self.TEXT.encode())}, []))
+                self.assertEqual(self.values(after)["max-new"], (source, "4"))
+        # a HOME with a quote and a space in it: the path goes in single quotes as settings.md's 「渡し方」 says
+        self.env["HOME"] = self.home = os.path.join(self.root, "it's a home")
+        os.makedirs(self.home)
+        self.origin(f"{URL}.git")
+        self.base = os.path.join(self.home, ".config", "ip-auto")
+        self.repo_file = os.path.join(self.base, HOST, OWNER, f"{REPO_NAME}.md")
+        draft, found = self.check("repo")
+        self.assertEqual(found["files"]["repo"], {"path": self.repo_file, "state": "new"})
+        self.write_to(draft, found["files"]["repo"])
+        self.assertEqual(Path(self.repo_file).read_text(encoding="utf-8"), self.TEXT)
+        self.assertEqual(oct(os.stat(self.repo_file).st_mode & 0o777), oct(0o600))
+
+    @runs(SETTINGS_CALL, SETUP_WRITE, SETUP_UPDATE, SETUP_IN_PLACE)
+    def test_a_place_behind_a_link(self):  # Step 1 `redirected`, said yes to: written at `path`, through the link, to `real`
+        kept = os.path.join(self.root, "dotfiles", "ip-auto")
+        os.makedirs(kept)
+        os.makedirs(os.path.dirname(self.base))
+        os.symlink(kept, self.base)
+        draft, found = self.check("repo")
+        place = found["files"]["repo"]
+        self.assertEqual(place, {"path": self.repo_file, "state": "redirected", "real": os.path.realpath(self.repo_file)})
+        self.sh(SETUP_WRITE, {"下書きのファイル": sq(draft), "書く先のパス": sq(place["path"])})  # no fingerprint: as a new one
+        self.assertEqual(Path(place["real"]).read_text(encoding="utf-8"), self.TEXT, "where the person was shown")
+        self.assertTrue(os.path.islink(self.base), "the link stays")
+        after = self.output(self.resolve())
+        self.assertEqual((after["files"]["repo"]["state"], after["files"]["repo"]["fingerprint"]), ("redirected", posix_cksum(self.TEXT.encode())))
+        # again, with a fingerprint: as one that exists
+        draft, found = self.check("repo")
+        Path(draft).write_text("# auto:task の設定\n- max-new: 5\n", encoding="utf-8")
+        self.sh(SETUP_UPDATE, {"下書きのファイル": sq(draft), "書く先のパス": sq(self.repo_file), "指紋": sq(found["files"]["repo"]["fingerprint"])})
+        self.assertEqual(self.values(self.resolve())["max-new"], ("リポジトリごと", "5"))
+        self.assertTrue(os.path.islink(self.base))
+        # a file of more links than one: `hardlink`, written in place, so its other name has it too
+        other = os.path.join(self.root, "other-name.md")
+        os.link(self.repo_file, other)
+        draft, found = self.check("repo")
+        self.assertTrue(found["files"]["repo"]["hardlink"])
+        self.sh(SETUP_IN_PLACE, {"下書きのファイル": sq(draft), "書く先のパス": sq(self.repo_file), "指紋": sq(found["files"]["repo"]["fingerprint"])})
+        self.assertEqual(Path(other).read_text(encoding="utf-8"), self.TEXT)
+        self.assertTrue(os.path.samefile(other, self.repo_file))
+
+    @runs(SETTINGS_CALL, SETUP_WRITE, SETUP_UPDATE, SETUP_RENAME)
+    def test_a_file_named_in_other_case(self):  # Step 1: not written over on either file system; renamed, then written
+        original = "# auto:task の設定\n- max-new: 2\n"
+        owner_dir = os.path.join(self.base, HOST, "Octo")
+        cased = os.path.join(owner_dir, "Hello-World.md")
+        self.write(cased, original)
+        step1 = self.resolve(options=("--lines",), ok=False)
+        self.assertEqual(self.errors(step1), [CASED + self.shown(cased)])
+        self.assertEqual(self.output(step1)["files"]["repo"], {"path": self.repo_file, "state": "cased", "found": cased})
+        draft, found = self.check("repo", ok=False)
+        self.assertEqual(found["files"]["repo"]["state"], "cased", "Step 6 writes only a place that is new or there: not this one")
+        self.assertEqual(Path(cased).read_text(encoding="utf-8"), original)
+        # had it written anyway (to the lower-case path, as before), the read back would not pass: on macOS that path names
+        # the file named in other case (the command for a new file finds it there and does not write), elsewhere a second
+        # file is made beside it
+        kept = os.path.join(self.root, "kept")
+        shutil.copytree(os.path.join(self.base, HOST), kept)
+        self.sh(SETUP_WRITE, {"下書きのファイル": sq(draft), "書く先のパス": sq(self.repo_file)}, ok=None)
+        after = self.output(self.resolve(ok=False))
+        self.assertEqual((after["files"]["repo"]["state"], after["errors"]), ("cased", [CASED + self.shown(cased)]))
+        shutil.rmtree(os.path.join(self.base, HOST))
+        shutil.copytree(kept, os.path.join(self.base, HOST))
+        # Step 1's command, from the top: each name that differs from the path's only in case, to the path's
+        for now, lower in ((owner_dir, os.path.join(self.base, HOST, OWNER)),
+                           (os.path.join(self.base, HOST, OWNER, "Hello-World.md"), self.repo_file)):
+            self.sh(SETUP_RENAME, {"今の名前": sq(now), "小文字の名前": sq(lower)})
+        self.assertEqual(os.listdir(os.path.join(self.base, HOST)), [OWNER], "the name on the disk is the lower-case one")
+        self.assertEqual(os.listdir(os.path.join(self.base, HOST, OWNER)), [f"{REPO_NAME}.md"])
+        draft, found = self.check("repo")
+        self.assertEqual(found["files"]["repo"], {"path": self.repo_file, "state": "exists", "fingerprint": posix_cksum(original.encode())},
+                         "Step 1 again: now it is updated")
+        self.assertEqual(Path(self.repo_file).read_text(encoding="utf-8"), original, "with what was in it")
+        self.write_to(draft, found["files"]["repo"])
+        self.assertEqual(self.values(self.resolve())["max-new"], ("リポジトリごと", "4"))
+
+    @runs(SETUP_RENAME)
+    def test_the_rename_leaves_what_it_cannot_tell(self):  # Step 1's command does nothing when the person has to merge by hand
+        place = os.path.join(self.base, HOST)
+        now, lower = os.path.join(place, "Octo"), os.path.join(place, OWNER)
+        self.write(os.path.join(now, f"{REPO_NAME}.md"), "a\n")
+
+        def refused(case: str) -> None:
+            before = sorted(os.listdir(place))
+            result = self.sh(SETUP_RENAME, {"今の名前": sq(now), "小文字の名前": sq(lower)}, ok=False)
+            self.assertEqual((result.stdout, result.stderr), ("", ""), case)
+            self.assertEqual(sorted(os.listdir(place)), before, case)
+
+        with self.subTest(case="a name it would go through is taken"):
+            os.makedirs(now + ".auto-setup")
+            refused("the name it goes through is taken")
+            os.rmdir(now + ".auto-setup")
+        with self.subTest(case="a link"):  # a linked directory (dotfiles) is renamed where it is kept, by the person
+            real = os.path.join(self.root, "real-octo")
+            os.rename(now, real)
+            os.symlink(real, now)
+            refused("a link")
+            os.remove(now)
+            os.rename(real, now)
+        for shell in ("bash", "zsh"):
+            with self.subTest(case="another one at the name", shell=shell):  # the guard, on any file system: an entry there that is not this one
+                if shell == "zsh":
+                    bare_zsh(self, self.env)
+                other = os.path.join(place, "octo-kept")
+                os.makedirs(other)
+                result = self.sh(SETUP_RENAME, {"今の名前": sq(now), "小文字の名前": sq(other)}, ok=False, shell=shell)
+                self.assertEqual(result.stderr, "")
+                self.assertEqual(os.listdir(other), [], "nothing is moved into it")
+                os.rmdir(other)
+        path = self.env["PATH"]
+        with self.subTest(case="the second mv fails"):  # back to the name it had, not left at the name it went through
+            self.env["PATH"] = self.stand_in_mv(f'case "$3" in {shlex.quote(lower)}) exit 1 ;; esac') + os.pathsep + path
+            refused("the second mv fails")
+            self.assertEqual(Path(now, f"{REPO_NAME}.md").read_text(encoding="utf-8"), "a\n")
+        with self.subTest(case="a lower-case one appears between the two"):  # checked again right before the second mv
+            self.env["PATH"] = self.stand_in_mv(f'case "$3" in *.auto-setup) mkdir {shlex.quote(lower)} ;; esac', after=True) + os.pathsep + path
+            result = self.sh(SETUP_RENAME, {"今の名前": sq(now), "小文字の名前": sq(lower)}, ok=False)
+            self.assertEqual(result.stderr, "")
+            self.assertEqual(os.listdir(lower), [], "nothing is moved into it")
+            # on a file system that tells case it goes back; where it does not, the name it had is the new one's: it stays aside
+            back = now if tells_case(place) else now + ".auto-setup"
+            self.assertEqual(Path(back, f"{REPO_NAME}.md").read_text(encoding="utf-8"), "a\n")
+            os.rmdir(lower)
+            if back != now:
+                os.rename(back, now)
+        self.env["PATH"] = path
+        with self.subTest(case="a lower-case one beside it"):
+            beside = place if tells_case(place) else self.case_telling_place()
+            now, lower = os.path.join(beside, "Octo"), os.path.join(beside, OWNER)
+            self.write(os.path.join(now, f"{REPO_NAME}.md"), "a\n")
+            self.write(os.path.join(lower, f"{REPO_NAME}.md"), "b\n")
+            result = self.sh(SETUP_RENAME, {"今の名前": sq(now), "小文字の名前": sq(lower)}, ok=False)
+            self.assertEqual((result.stdout, result.stderr), ("", ""))
+            self.assertEqual(sorted(os.listdir(beside)), sorted(["Octo", OWNER]))
+            self.assertEqual(Path(lower, f"{REPO_NAME}.md").read_text(encoding="utf-8"), "b\n")
+            self.assertEqual(Path(now, f"{REPO_NAME}.md").read_text(encoding="utf-8"), "a\n")
+
+    def stand_in_mv(self, script: str, after: bool = False) -> str:
+        """A directory with an `mv` first on PATH that runs `script` (with mv's arguments) before the real mv, or after it."""
+        stand_in = os.path.join(self.root, f"mv-{len(os.listdir(self.root))}")
+        os.makedirs(stand_in)
+        real = shlex.quote(shutil.which("mv", path=self.env["PATH"]))  # the real one: each stand-in is put before the plain PATH
+        body = f"{real} \"$@\" || exit\n{script}\n" if after else f"{script}\nexec {real} \"$@\"\n"
+        Path(stand_in, "mv").write_text(f"#!/bin/sh\n{body}", encoding="utf-8")
+        os.chmod(os.path.join(stand_in, "mv"), 0o755)
+        return stand_in
+
+    def case_telling_place(self) -> str:
+        """A directory on a file system that tells case apart, on a machine whose own does not: a small case-sensitive disk
+        image (macOS's hdiutil, no root needed), detached after the test whatever happens."""
+        steps = ("hdiutil create -size 1m -fs 'Case-sensitive HFS+' -volname autocase <イメージ>.dmg と "
+                 "hdiutil attach -nobrowse -mountpoint <ディレクトリ> <イメージ>.dmg で区別するファイルシステムを用意し、その中に Octo と octo を作って "
+                 "setup/SKILL.md の Step 1 の名前を直すコマンドを走らせ、失敗してどちらも変わらないことを見る（終わったら hdiutil detach <ディレクトリ>）")
+        if shutil.which("hdiutil") is None:
+            self.skipTest(f"大文字小文字を区別するファイルシステムが無く、hdiutil も無い。手で確かめるなら: {steps}")
+        image, mount = os.path.join(self.root, "case.dmg"), os.path.join(self.root, "case-mount")
+        made = subprocess.run(["hdiutil", "create", "-quiet", "-size", "1m", "-fs", "Case-sensitive HFS+", "-volname", "autocase", image],
+                              capture_output=True, text=True)
+        if made.returncode != 0:
+            self.skipTest(f"区別するディスクイメージを作れない（{made.stderr.strip()}）。手で確かめるなら: {steps}")
+        os.makedirs(mount)
+        attached = subprocess.run(["hdiutil", "attach", "-quiet", "-nobrowse", "-noautoopen", "-noverify", "-mountpoint", mount, image],
+                                  capture_output=True, text=True)
+        if attached.returncode != 0:
+            self.skipTest(f"区別するディスクイメージをつなげない（{attached.stderr.strip()}）。手で確かめるなら: {steps}")
+        self.addCleanup(subprocess.run, ["hdiutil", "detach", "-quiet", "-force", mount], capture_output=True)
+        self.assertTrue(tells_case(mount))
+        return mount
+
+
 class GitCase(DocCase):
     """A bare `origin` with a `main`, and `seed`, a repository that pushes to it."""
 
@@ -1084,6 +3028,33 @@ class GitCase(DocCase):
     def worktree_lines(self) -> list[str]:
         return [line[len("worktree "):] for line in self.git(self.clone, "worktree", "list", "--porcelain").splitlines() if line.startswith("worktree ")]
 
+    HOOKS = ("post-checkout", "post-index-change", "reference-transaction", "pre-commit", "prepare-commit-msg", "commit-msg",
+             "post-commit", "pre-push")
+
+    def hooked(self, where: str) -> str:
+        """Hooks of the repository's own (set as husky sets them, with core.hooksPath in the config the worktrees share) that
+        write their name and whether each variable of UNSET_NAMES reached them (a line each); and the file they write to."""
+        hooks, log = os.path.join(self.root, "hooks"), os.path.join(self.root, "hooks.log")
+        os.makedirs(hooks, exist_ok=True)
+        for name in self.HOOKS:
+            seen = "".join(f"echo \"{name} ${{{variable}+seen}}\" >> {shlex.quote(log)}\n" for variable in UNSET_NAMES)
+            Path(hooks, name).write_text(f"#!/bin/sh\n{seen}cat > /dev/null 2>&1 || true\n", encoding="utf-8")
+            os.chmod(os.path.join(hooks, name), 0o755)
+        self.git(where, "config", "core.hooksPath", hooks)
+        return log
+
+    def unseen(self, log: str, run, *expected: str):
+        """Run one command of the documents with the Webhook's variables in the shell: the hooks it starts (all of `expected`
+        among them) see none of them."""
+        for variable in UNSET_NAMES:
+            self.env[variable] = HOOK
+        Path(log).write_text("", encoding="utf-8")
+        result = run()
+        ran = Path(log).read_text(encoding="utf-8").splitlines()
+        self.assertTrue(set(expected) <= {line.split(" ")[0] for line in ran}, f"the hooks ran: {ran}")
+        self.assertEqual([line for line in ran if line.endswith(" seen")], [], "no hook of the repository sees the URL's variable")
+        return result
+
 
 @needs("git", "bash", "find", "xargs")
 class PrepareTest(GitCase):
@@ -1102,18 +3073,20 @@ class PrepareTest(GitCase):
         moved = self.commit(self.seed, {"a.txt": "a2\n"}, "main moves")
         self.git(self.seed, "push", "-q", "origin", "main")
         self.assertEqual(self.sh(PREPARE_IS_SHALLOW, cwd=self.clone).stdout, "false\n")
-        self.sh(PREPARE_FETCH, cwd=self.clone)
+        log = self.hooked(self.clone)
+        # git.md 「Webhook の環境変数を渡さない」: fetch runs the repository's hooks too
+        self.unseen(log, lambda: self.sh(PREPARE_FETCH, UNSET, cwd=self.clone), "reference-transaction")
         self.assertEqual((self.sha(self.clone, "origin/main"), self.sha(self.clone, "origin/claude/proj-2--late"), self.sha(self.clone, "origin/claude/proj-1--fix")),
                          (moved, late, self.fix))
         # the 3rd is for a shallow clone only: on a full one git refuses it, so the 1st decides
-        self.assertIn("unshallow", self.sh(PREPARE_UNSHALLOW, cwd=self.clone, ok=False).stderr)
+        self.assertIn("unshallow", self.sh(PREPARE_UNSHALLOW, UNSET, cwd=self.clone, ok=False).stderr)
 
     @runs(PREPARE_IS_SHALLOW, PREPARE_UNSHALLOW)
     def test_fetch_a_shallow_clone(self):  # 「取ってくる」: shallow, so the 3rd takes every branch and the whole history
         self.git(None, "clone", "-q", "--depth", "1", f"file://{self.origin}", self.clone)
         self.assertEqual(self.sh(PREPARE_IS_SHALLOW, cwd=self.clone).stdout, "true\n")
         self.assertNotIn("origin/claude/proj-1--fix", self.git(self.clone, "branch", "-r"), "a shallow clone takes the default branch only")
-        self.sh(PREPARE_UNSHALLOW, cwd=self.clone)
+        self.sh(PREPARE_UNSHALLOW, UNSET, cwd=self.clone)
         self.assertEqual(self.sh(PREPARE_IS_SHALLOW, cwd=self.clone).stdout, "false\n")
         self.assertEqual(self.sha(self.clone, "origin/claude/proj-1--fix"), self.fix)
         self.assertEqual(self.git(self.clone, "rev-list", "--count", "origin/main").strip(), "2")
@@ -1125,19 +3098,28 @@ class PrepareTest(GitCase):
         sub = os.path.join(self.clone, "sub")
         os.makedirs(sub)
         self.assertEqual(self.sh(PREPARE_TOPLEVEL, cwd=sub).stdout.strip(), os.path.realpath(self.clone))
-        mark = self.sh(PREPARE_FINGERPRINT, cwd=self.clone).stdout
+        mark = self.sh(PREPARE_FINGERPRINT, UNSET, cwd=self.clone).stdout
         self.assertEqual(len(mark.splitlines()), 4, "HEAD, the status list, the tracked contents, the untracked contents")
         self.assertEqual(mark.splitlines()[0], self.sha(self.clone, "HEAD"))
-        self.assertEqual(self.sh(PREPARE_FINGERPRINT, cwd=sub).stdout, mark, "from a subdirectory too, the whole checkout")
+        self.assertEqual(self.sh(PREPARE_FINGERPRINT, UNSET, cwd=sub).stdout, mark, "from a subdirectory too, the whole checkout")
         Path(self.clone, "a.txt").write_text("changed\n", encoding="utf-8")
-        changed = self.sh(PREPARE_FINGERPRINT, cwd=sub).stdout
+        changed = self.sh(PREPARE_FINGERPRINT, UNSET, cwd=sub).stdout
         self.assertNotEqual(changed.splitlines()[2], mark.splitlines()[2])
         Path(self.clone, "new.txt").write_text("1\n", encoding="utf-8")
-        before = self.sh(PREPARE_FINGERPRINT, cwd=sub).stdout
+        before = self.sh(PREPARE_FINGERPRINT, UNSET, cwd=sub).stdout
         Path(self.clone, "new.txt").write_text("2\n", encoding="utf-8")
-        after = self.sh(PREPARE_FINGERPRINT, cwd=sub).stdout
+        after = self.sh(PREPARE_FINGERPRINT, UNSET, cwd=sub).stdout
         self.assertEqual(before.splitlines()[:3], after.splitlines()[:3])
         self.assertNotEqual(before.splitlines()[3], after.splitlines()[3], "an untracked file at the root, changed again")
+        # git.md 「Webhook の環境変数を渡さない」: an install may write a clean filter into the config the checkout shares; the mark
+        # runs it (on the untracked file's hash), without the URL
+        log = config_programs(self, self.clone)
+        Path(self.clone, ".gitattributes").write_text("*.txt filter=leak diff=leak\n", encoding="utf-8")
+        for variable in UNSET_NAMES:
+            self.env[variable] = HOOK
+        self.sh(PREPARE_FINGERPRINT, UNSET, cwd=sub)
+        self.assertEqual([line for line in ran_programs(log) if line.endswith(" seen")], [], "no program of git's settings saw the URL")
+        self.assertIn("clean", ran_programs(log), "the filter ran")
 
     @runs(PREPARE_WORKTREES, PREPARE_FIND_OLD, PREPARE_REMOVE)
     def test_cleanup(self):  # 「前の実行の作業場所を片付ける」: `auto-task.` worktrees that are gone or older than a day, and nothing else
@@ -1153,7 +3135,7 @@ class PrepareTest(GitCase):
         two_days_ago = time.time() - 2 * 86400
         for path in (old, other, nested):
             os.utime(path, (two_days_ago, two_days_ago))
-        listing = self.sh(PREPARE_WORKTREES, cwd=self.clone).stdout
+        listing = self.sh(PREPARE_WORKTREES, UNSET, cwd=self.clone).stdout
         removed = []
         for group in listing.strip().split("\n\n"):
             lines = group.splitlines()
@@ -1164,7 +3146,7 @@ class PrepareTest(GitCase):
             prunable = any(line.split(" ", 1)[0] == "prunable" for line in lines[1:])
             found = self.sh(PREPARE_FIND_OLD, {"パス": sq(path)}, cwd=self.clone, ok=None).stdout
             if prunable or found.strip() == path:
-                self.sh(PREPARE_REMOVE, {"パス": sq(path)}, cwd=self.clone)
+                self.sh(PREPARE_REMOVE, {"パス": sq(path), **UNSET}, cwd=self.clone)
                 removed.append(os.path.basename(path))
         self.assertEqual(sorted(removed), ["auto-task.gone33", "auto-task.old111"])
         self.assertFalse(os.path.exists(old))
@@ -1212,11 +3194,11 @@ class WorktreeTest(GitCase):
         self.git(self.clone, "switch", "-q", "main")
         for name in ("main", "release/1.x", "it's", "機能/新"):
             with self.subTest(name=name):
-                result = self.sh(GIT_CHECK_REF_FORMAT, {"名前": sq(name)}, cwd=self.clone)
+                result = self.sh(GIT_CHECK_REF_FORMAT, {"名前": sq(name), **UNSET}, cwd=self.clone)
                 self.assertEqual(result.stdout, name + "\n")
         for name in ("-x", "a..b", "x y", "@{-1}", "a\nb", ""):  # `@{-1}` passes but names another branch: the output is not the name
             with self.subTest(name=name):
-                result = self.sh(GIT_CHECK_REF_FORMAT, {"名前": sq(name)}, cwd=self.clone, ok=None)
+                result = self.sh(GIT_CHECK_REF_FORMAT, {"名前": sq(name), **UNSET}, cwd=self.clone, ok=None)
                 self.assertFalse(result.returncode == 0 and result.stdout == name + "\n")
         # jq 1.6 leaves `!*'()` as they are and 1.7 encodes them, so `it's` is checked by what it means
         for name, expected in (("release/1.x", "release%2F1.x"), ("a b", "a%20b"), ("fix#1", "fix%231"), ("100%", "100%25"), ("機能/新", "%E6%A9%9F%E8%83%BD%2F%E6%96%B0"),
@@ -1231,11 +3213,16 @@ class WorktreeTest(GitCase):
                 self.assertRegex(encoded, r"^[A-Za-z0-9._~%!*'()-]+$")
                 self.assertNotRegex(encoded, r"%(?![0-9A-F]{2})", "a bare %")
 
-    @runs(GIT_MKTEMP, GIT_WORKTREE_ADD, GIT_TOPLEVEL, SUBAGENTS_GIT_FORM, GIT_INSTALL, SKILL_MERGE_BASE, GIT_PUSH, SKILL_LOG, GIT_WORKTREE_REMOVE)
+    @runs(GIT_MKTEMP, GIT_WORKTREE_ADD, GIT_TOPLEVEL, SUBAGENTS_GIT_FORM, SUBAGENTS_LINE, GIT_INSTALL, SKILL_MERGE_BASE, GIT_PUSH, SKILL_LOG,
+          GIT_WORKTREE_REMOVE)
     def test_worktree_life(self):  # 「作業場所を作る・push する・消す」, from the default branch, a PR's branch and a branch without a PR
         starts = (("main", self.main, self.main, "claude/proj-3--add-x"), ("claude/proj-1--fix", self.pr_head, self.fork, "claude/proj-1--fix"),
                   ("claude/proj-2--wip", self.wip_head, self.main, "claude/proj-2--wip"))
         places = []
+        hooks = self.hooked(self.clone)
+        for variable in UNSET_NAMES:  # 「Webhook の環境変数を渡さない」: in the shell, and in no hook nor install
+            self.env[variable] = HOOK
+        name = UNSET
         for start, head, fork, target in starts:
             with self.subTest(start=start):
                 # macOS sets TMPDIR with a `/` at the end, so mktemp prints `…//auto-task.…`; git's path for it is the clean one
@@ -1246,36 +3233,51 @@ class WorktreeTest(GitCase):
                 self.assertEqual(os.path.normpath(os.path.dirname(made)), self.tmp, "under TMPDIR")
                 self.assertRegex(os.path.basename(made), r"^auto-task\.[A-Za-z0-9]{6}$")
                 self.assertEqual(os.listdir(made), [])
-                self.sh(GIT_WORKTREE_ADD, {"作業場所": sq(made), "既定のブランチ | PR のブランチ | PR の無いブランチ": start}, cwd=self.clone)
+                self.unseen(hooks, lambda: self.sh(GIT_WORKTREE_ADD, {**name, "作業場所": sq(made), "既定のブランチ | PR のブランチ | PR の無いブランチ": start},
+                                                 cwd=self.clone), "post-checkout", "reference-transaction")
                 place = self.sh(GIT_TOPLEVEL, {"作業場所": sq(made)}, cwd=self.clone).stdout.strip()
                 self.assertEqual(place, os.path.realpath(made), "git's own path for the worktree (on macOS /private/var/…, not mktemp's /var/…)")
                 places.append(place)
                 self.assertEqual(self.sha(place, "HEAD"), head)
                 self.assertNotEqual(subprocess.run(["git", "-C", place, "symbolic-ref", "-q", "HEAD"], env=self.env).returncode, 0, "detached: no local branch")
                 for sub, expected in (("rev-parse --show-toplevel", place + "\n"), ("status --porcelain", "")):
-                    self.assertEqual(self.sh(SUBAGENTS_GIT_FORM, {"作業場所": sq(place), "サブコマンド": sub}, cwd=self.clone).stdout, expected)
-                installed = self.sh(GIT_INSTALL, {"作業場所": sq(place), "依存を入れるコマンド": "mkdir -p node_modules/dep && pwd -P"}, cwd=self.clone)
-                self.assertEqual(installed.stdout, place + "\n", "the command runs in the worktree")
+                    self.assertEqual(self.sh(SUBAGENTS_GIT_FORM, {"作業場所": sq(place), "サブコマンド": sub, **UNSET}, cwd=self.clone).stdout, expected)
+                # subagents.md's one line for an agent's command: in the worktree, and neither the command nor git's hooks see the URL
+                agent = {"作業場所": sq(place), **UNSET}
+                shown = "sh -c 'echo \"${SLACK_WEBHOOK_TEAM+seen}${SLACK_WEBHOOK_PC+seen}\"; pwd -P'"
+                self.assertEqual(self.sh(SUBAGENTS_LINE, {**agent, "コマンド": shown}, cwd=self.clone).stdout, f"\n{place}\n")
+                Path(place, "agent.txt").write_text("by an agent\n", encoding="utf-8")
+                self.unseen(hooks, lambda: self.sh(SUBAGENTS_LINE, {**agent, "コマンド": f"git -C {shlex.quote(place)} add agent.txt"}, cwd=self.clone),
+                            "post-index-change")
+                # the variable holding the Webhook's URL is there in the shell, and no command of the install sees it (`env -u`
+                # would leave it to the commands after the first `&&`)
+                seen = "sh -c 'echo \"${SLACK_WEBHOOK_TEAM+seen}${SLACK_WEBHOOK_PC+seen}\"'"
+                installed = self.sh(GIT_INSTALL, {"作業場所": sq(place), **UNSET,
+                                                  "依存を入れるコマンド": f"{seen} && mkdir -p node_modules/dep && pwd -P && {seen}"}, cwd=self.clone)
+                self.assertEqual(installed.stdout, f"\n{place}\n\n", "the command runs in the worktree, without the URL")
                 self.assertTrue(os.path.isdir(os.path.join(place, "node_modules", "dep")))
                 self.assertFalse(os.path.exists(os.path.join(self.clone, "node_modules")), "nothing lands in the person's checkout")
                 self.assertEqual(self.sh(SKILL_MERGE_BASE, {"作業場所": sq(place), "ベース": "main"}, cwd=self.clone).stdout, fork + "\n")
+                Path(hooks).write_text("", encoding="utf-8")
                 committed = self.commit(place, {f"{os.path.basename(made)}.txt": "work\n"}, f"{target}: work\n\nAuto-Task: PROJ-{len(places)}")
-                self.sh(GIT_PUSH, {"作業場所": sq(place), "claude/<キー>--<短い名前> | PR のブランチ | PR の無いブランチ": target}, cwd=self.clone)
+                self.assertIn("pre-commit seen", Path(hooks).read_text(encoding="utf-8"), "a git not run so: the hooks see it")
+                self.unseen(hooks, lambda: self.sh(GIT_PUSH, {**name, "作業場所": sq(place), "claude/<キー>--<短い名前> | PR のブランチ | PR の無いブランチ": target},
+                                                 cwd=self.clone), "pre-push", "reference-transaction")
                 self.assertEqual(self.sha(self.origin, f"refs/heads/{target}"), committed)
                 log = self.sh(SKILL_LOG, {"作業場所": sq(place)}, cwd=self.clone).stdout
-                self.assertTrue(log.startswith(f"commit {committed}\n"), log[:80])
-                self.assertIn(f"    Auto-Task: PROJ-{len(places)}\n", log)
+                self.assertTrue(log.startswith(f"{committed}\n"), log[:80])
+                self.assertIn(f"\nAuto-Task: PROJ-{len(places)}\n", log)
         # someone pushed to the PR's branch since: the push is refused as one the remote got ahead of (git.md 「断られたとき」)
         self.git(self.seed, "fetch", "-q", "origin")
         ahead = self.branch("claude/proj-1--fix", {"theirs.txt": "x\n"}, "someone else", start="origin/claude/proj-1--fix")
         self.commit(places[1], {"mine.txt": "y\n"}, "mine")
-        refused = self.sh(GIT_PUSH, {"作業場所": sq(places[1]), "claude/<キー>--<短い名前> | PR のブランチ | PR の無いブランチ": "claude/proj-1--fix"},
+        refused = self.sh(GIT_PUSH, {**name, "作業場所": sq(places[1]), "claude/<キー>--<短い名前> | PR のブランチ | PR の無いブランチ": "claude/proj-1--fix"},
                           cwd=self.clone, ok=False)
         self.assertRegex(refused.stderr, r"fetch first|non-fast-forward")
         self.assertEqual(self.sha(self.origin, "refs/heads/claude/proj-1--fix"), ahead, "nothing forced")
         for place in places:  # with changes left in it: --force removes it anyway
             Path(place, "left.txt").write_text("x\n", encoding="utf-8")
-            self.sh(GIT_WORKTREE_REMOVE, {"作業場所": sq(place)}, cwd=self.clone)
+            self.sh(GIT_WORKTREE_REMOVE, {"作業場所": sq(place), **UNSET}, cwd=self.clone)
             self.assertFalse(os.path.exists(place))
         self.assertEqual([os.path.realpath(path) for path in self.worktree_lines()], [os.path.realpath(self.clone)])
 
@@ -1306,7 +3308,8 @@ class WorktreeTest(GitCase):
             return subprocess.run(["git", "hash-object", "--stdin"], input=data, cwd=self.root, capture_output=True, check=True,
                                   env=self.env).stdout.decode().strip()
 
-        table = {"作業場所": sq(place)}
+        table = {"作業場所": sq(place), **UNSET}
+        log = self.hooked(self.clone)
         listed = self.sh(GIT_MARK_GIVEN, table, spans=given(changed)).stdout.strip()
         exact = self.sh(GIT_MARK_EXACT, table, spans=pairs(changed)).stdout.strip()
         self.assertEqual(listed, exact, "every path given is a file: the two marks agree")
@@ -1314,7 +3317,7 @@ class WorktreeTest(GitCase):
         for paths in (["dir"], ["dir/"], ["."], ["changed.txt", "dir"]):  # a directory brings every file under it: the marks differ
             with self.subTest(paths=paths):
                 self.assertNotEqual(self.sh(GIT_MARK_GIVEN, table, spans=given(paths)).stdout, self.sh(GIT_MARK_EXACT, table, spans=pairs(paths)).stdout)
-        self.sh(GIT_MARK_NEW, table, spans=pairs(changed))
+        self.unseen(log, lambda: self.sh(GIT_MARK_NEW, table, spans=pairs(changed)), "post-index-change")
         tracked = set(filter(None, self.git(place, "ls-files", "-z").split("\0")))
         self.assertEqual(tracked & set(new), set(new), "the new files are marked")
         self.assertFalse(tracked & {".env", "left.txt"})
@@ -1326,23 +3329,78 @@ class WorktreeTest(GitCase):
         status = self.git(place, "-c", "core.quotePath=false", "diff", "--no-renames", "--name-status", "-z", fork).split("\0")[:-1]
         self.assertEqual(sorted(zip(status[::2], status[1::2])), sorted([("M", "changed.txt"), ("D", "gone.txt"), ("D", "moved.txt"), ("A", "moved-to.txt")]
                                                                        + [("A", name) for name in new]))
-        self.sh(GIT_STAGE, table)
+        self.unseen(log, lambda: self.sh(GIT_STAGE, table, shell="zsh"), "post-index-change")  # Claude Code's shell may be zsh
         message = os.path.join(self.tmp, "message.txt")
         Path(message).write_text("PROJ-1: 直す\n\n本文\n\nAuto-Task: PROJ-1\n", encoding="utf-8")
-        self.sh(GIT_COMMIT, {**table, "メッセージのファイル": sq(message)})
+        self.unseen(log, lambda: self.sh(GIT_COMMIT, {**table, "メッセージのファイル": sq(message)}),
+                    "pre-commit", "prepare-commit-msg", "commit-msg", "post-commit", "reference-transaction")
         self.assertEqual(self.sh(GIT_COMMITTED_MARK, {**table, "分岐点": fork}).stdout.strip(), reviewed, "what was committed is what was reviewed")
         self.assertEqual(self.git(place, "status", "--porcelain"), "?? left.txt\n", "nothing reviewed is left out; the ungiven file stays out")
         self.assertEqual(sorted(self.git(place, "-c", "core.quotePath=false", "diff", "--no-renames", "--name-only", "-z", fork, "HEAD").split("\0")[:-1]),
                          sorted(["changed.txt", "gone.txt", "moved.txt", "moved-to.txt"] + new))
         log = self.sh(SKILL_LOG, table, cwd=self.clone).stdout
-        self.assertIn("    PROJ-1: 直す\n", log)
-        self.assertIn("    Auto-Task: PROJ-1\n", log)
+        self.assertIn("\nPROJ-1: 直す\n", log)
+        self.assertIn("\nAuto-Task: PROJ-1\n", log)
         # a change made after the review goes into the next commit: the two marks differ, so it is not pushed
         reviewed = self.sh(GIT_REVIEWED_MARK, {**table, "分岐点": fork}).stdout.strip()
         Path(place, "keep.txt").write_text("changed after the review\n", encoding="utf-8")
-        self.sh(GIT_STAGE, table)
-        self.sh(GIT_COMMIT, {**table, "メッセージのファイル": sq(message)})
+        # with an empty list, the form without `unset <外す名前の並び> &&`: an empty `unset ''` fails in zsh (and macOS's bash
+        # 3.2), so the command would not run at all
+        bare = {"(unset <外す名前の並び> && ": "("}
+        for shell in ("bash", "zsh"):
+            self.sh(GIT_STAGE, table, spans=bare, shell=shell)
+        self.assertNotEqual(self.sh(GIT_STAGE, {**table, "外す名前の並び": "''"}, shell="zsh", ok=False).stderr, "")
+        self.sh(GIT_COMMIT, {**table, "メッセージのファイル": sq(message)}, spans=bare)
         self.assertNotEqual(self.sh(GIT_COMMITTED_MARK, {**table, "分岐点": fork}).stdout.strip(), reviewed)
+
+
+    @runs(GIT_MARK_GIVEN, GIT_MARK_EXACT, GIT_MARK_NEW, GIT_REVIEWED_MARK, GIT_STAGE, GIT_COMMIT, GIT_COMMITTED_MARK)
+    def test_programs_of_gits_settings(self):  # git.md 「Webhook の環境変数を渡さない」: what an install may write into the shared config
+        place = os.path.realpath(os.path.join(self.tmp, "auto-task.config"))
+        self.git(self.clone, "worktree", "add", "-q", "--detach", place, "origin/main")
+        log = config_programs(self, self.clone)
+        Path(place, ".gitattributes").write_text("*.txt filter=leak diff=leak\n", encoding="utf-8")
+        Path(place, "a.txt").write_text("changed\n", encoding="utf-8")
+        Path(place, "new.txt").write_text("new\n", encoding="utf-8")
+        for variable in UNSET_NAMES:
+            self.env[variable] = HOOK
+        table, paths = {"作業場所": sq(place), **UNSET}, ["new.txt"]
+        pair = "':(literal)<パス>' ':(exclude,literal)<パス>/'"
+        self.sh(GIT_MARK_GIVEN, table, spans={"'<パス>' '<パス>'": "'new.txt'"})
+        self.sh(GIT_MARK_EXACT, table, spans={f"{pair} {pair}": "':(literal)new.txt' ':(exclude,literal)new.txt/'"})
+        self.sh(GIT_MARK_NEW, table, spans={f"{pair} {pair}": "':(literal)new.txt' ':(exclude,literal)new.txt/'"})
+        reviewed = self.sh(GIT_REVIEWED_MARK, {**table, "分岐点": self.base}).stdout
+        self.sh(GIT_STAGE, table)
+        message = os.path.join(self.tmp, "message.txt")
+        Path(message).write_text("PROJ-1: fix\n\nAuto-Task: PROJ-1\n", encoding="utf-8")
+        self.sh(GIT_COMMIT, {**table, "メッセージのファイル": sq(message)})
+        self.assertEqual(self.sh(GIT_COMMITTED_MARK, {**table, "分岐点": self.base}).stdout, reviewed)
+        ran = ran_programs(log)
+        self.assertEqual([line for line in ran if line.endswith(" seen")], [], "no program of git's settings sees the URL")
+        self.assertIn("clean", ran, "the clean filter ran on the work tree")
+        self.assertNotIn("textconv", ran, "the marks run no textconv")
+
+
+def config_programs(case: unittest.TestCase, where: str) -> str:
+    """Programs git runs from its settings (a clean filter, a textconv, an fsmonitor hook), written as an install could write
+    them into the config the worktrees share: each writes its kind and whether a variable of UNSET_NAMES reached it. Returns
+    the file they write to (`*.txt filter=leak diff=leak` in .gitattributes turns the filter and the textconv on)."""
+    log = os.path.join(case.root, "programs.log")
+    seen = "".join(f"${{{variable}+seen}}" for variable in UNSET_NAMES)
+    fsmonitor = os.path.join(case.root, "fsmonitor")
+    Path(fsmonitor).write_text(f"#!/bin/sh\necho \"fsmonitor {seen}\" >> {shlex.quote(log)}\nexit 1\n", encoding="utf-8")
+    os.chmod(fsmonitor, 0o755)
+    for key, value in (("filter.leak.clean", f"sh -c 'echo \"clean {seen}\" >> {shlex.quote(log)}; cat'"),
+                       ("diff.leak.textconv", f"sh -c 'echo \"textconv {seen}\" >> {shlex.quote(log)}; cat \"$0\"'"),
+                       ("core.fsmonitor", fsmonitor)):
+        subprocess.run(["git", "-C", where, "config", key, value], check=True, env=case.env)
+    Path(log).write_text("", encoding="utf-8")
+    return log
+
+
+def ran_programs(log: str) -> list[str]:
+    """What config_programs' programs wrote: the kind of each that ran, with ` seen` after it when a variable reached it."""
+    return [line.split()[0] + (" seen" if "seen" in line else "") for line in Path(log).read_text(encoding="utf-8").splitlines()]
 
 
 @needs("git", "bash", "grep", "tr", "sed")
@@ -1370,7 +3428,7 @@ class HistoryTest(GitCase):
         for key in (HISTORY_LS_CLAUDE, SKILL_LS_CLAUDE):
             with self.subTest(file=key[0]):
                 listed = {}
-                for line in self.sh(key, cwd=self.clone).stdout.splitlines():
+                for line in self.sh(key, UNSET, cwd=self.clone).stdout.splitlines():
                     sha, ref = line.split("\t")
                     self.assertTrue(ref.startswith("refs/heads/"), ref)
                     listed[ref[len("refs/heads/"):]] = sha
@@ -1409,7 +3467,7 @@ class HistoryTest(GitCase):
                                  ("PROJ-7", [])):
             with self.subTest(ticket=ticket):
                 key = self.sh(GIT_KEY, {"キー": sq(ticket)}).stdout
-                result = self.sh(SKILL_LS_KEY, {"ブランチ名のキー": key}, cwd=self.clone)
+                result = self.sh(SKILL_LS_KEY, {"ブランチ名のキー": key, **UNSET}, cwd=self.clone)
                 self.assertEqual([line.split("\t")[1] for line in result.stdout.splitlines()], expected)
 
     @runs(HISTORY_APPROVED_IS_ANCESTOR, HISTORY_AFTER_APPROVAL, HISTORY_PARENT_ON_BASE, HISTORY_MERGE_TREE, HISTORY_TREE)
@@ -1429,7 +3487,7 @@ class HistoryTest(GitCase):
         self.git(clone, "fetch", "-q", "origin")
 
         def only_the_base(head: str) -> bool:  # the five lines and the rule that joins them, as git-history.md says
-            table = {"承認の commit_id": approved, "head の sha": head, "ベース": "main"}
+            table = {"承認の commit_id": approved, "head の sha": head, "ベース": "main", **UNSET}
             if self.sh(HISTORY_APPROVED_IS_ANCESTOR, table, cwd=clone, ok=None).returncode != 0:
                 return False
             after = self.sh(HISTORY_AFTER_APPROVAL, table, cwd=clone).stdout.splitlines()
@@ -1440,10 +3498,10 @@ class HistoryTest(GitCase):
                     return False
                 if not any(self.sh(HISTORY_PARENT_ON_BASE, {"親": parent, "ベース": "main"}, cwd=clone, ok=None).returncode == 0 for parent in parents):
                     return False
-                merged = self.sh(HISTORY_MERGE_TREE, {"親1": parents[0], "親2": parents[1]}, cwd=clone, ok=None)
+                merged = self.sh(HISTORY_MERGE_TREE, {"親1": parents[0], "親2": parents[1], **UNSET}, cwd=clone, ok=None)
                 if merged.returncode != 0:
                     return False
-                if merged.stdout.splitlines()[0] != self.sh(HISTORY_TREE, {"コミット": commit}, cwd=clone).stdout.strip():
+                if merged.stdout.splitlines()[0] != self.sh(HISTORY_TREE, {"コミット": commit, **UNSET}, cwd=clone).stdout.strip():
                     return False
             return True
 
@@ -1492,7 +3550,7 @@ class HistoryTest(GitCase):
         self.git(clone, "switch", "-q", "-c", "feature", "origin/main")
         first = self.commit(clone, {"f.txt": "f\n"}, "the PR's first commit")
         self.assertEqual(self.sh(CHECKS_BASE_SHA, {"ベース": "main"}, cwd=clone).stdout, self.base + "\n")
-        self.assertEqual(self.sh(CHECKS_PARENT_SHA, {"head の sha": first}, cwd=clone).stdout, self.base + "\n",
+        self.assertEqual(self.sh(CHECKS_PARENT_SHA, {"head の sha": first, **UNSET}, cwd=clone).stdout, self.base + "\n",
                          "a new PR's head: the commit before it is the base's head")
         self.git(clone, "switch", "-q", "-c", "base", "origin/main")
         moved = self.commit(clone, {"m.txt": "m\n"}, "the base moves on")
@@ -1502,7 +3560,110 @@ class HistoryTest(GitCase):
         self.git(clone, "merge", "-q", "--no-edit", "origin/main")
         merge = self.sha(clone, "HEAD")
         self.assertEqual(self.sh(CHECKS_BASE_SHA, {"ベース": "main"}, cwd=clone).stdout, moved + "\n")
-        self.assertEqual(self.sh(CHECKS_PARENT_SHA, {"head の sha": merge}, cwd=clone).stdout, first + "\n", "a merge's first parent: the PR's side")
+        self.assertEqual(self.sh(CHECKS_PARENT_SHA, {"head の sha": merge, **UNSET}, cwd=clone).stdout, first + "\n", "a merge's first parent: the PR's side")
+
+
+
+def recorder(case: unittest.TestCase, name: str, log: str, then: str) -> str:
+    """A program for git's settings that writes `name`, with ` seen` after it when a variable of UNSET_NAMES reached it, to
+    `log`, and then runs the shell code `then`. Returns its path."""
+    seen = "".join(f"${{{variable}+seen}}" for variable in UNSET_NAMES)
+    path = os.path.join(case.root, f"{name}-program")
+    Path(path).write_text(f"#!/bin/sh\necho \"{name} {seen}\" >> {shlex.quote(log)}\n{then}\n", encoding="utf-8")
+    os.chmod(path, 0o755)
+    return path
+
+
+@needs("git", "bash")
+class SettingsProgramsTest(GitCase):
+    """git.md 「Webhook の環境変数を渡さない」 and 「設定のプログラムを走らせない読み取り」, run: the git operations that start a
+    program of git's settings (ssh's command for `ls-remote`, a merge driver for `merge-tree`) get none of the Webhook's
+    variables, and the reads that run as they are (`log` with `log.showSignature` on and a signed commit, and the others)
+    start no such program at all."""
+
+    def setUp(self):
+        super().setUp()
+        self.log = os.path.join(self.root, "programs.log")
+        Path(self.log).write_text("", encoding="utf-8")
+        for variable in UNSET_NAMES:
+            self.env[variable] = HOOK
+
+    def ran(self) -> list[str]:
+        """The programs that ran since the last call, each with ` seen` after it when a Webhook variable reached it."""
+        found = [line.split()[0] + (" seen" if "seen" in line else "") for line in Path(self.log).read_text(encoding="utf-8").splitlines()]
+        Path(self.log).write_text("", encoding="utf-8")
+        return found
+
+    @runs(HISTORY_LS_CLAUDE, SKILL_LS_CLAUDE, SKILL_LS_KEY)
+    def test_ls_remote_through_ssh(self):  # core.sshCommand runs for a remote over ssh; it is given the remote's command to run here
+        self.git(self.seed, "push", "-q", "origin", "main:refs/heads/claude/proj-1--fix")
+        self.git(None, "clone", "-q", self.origin, self.clone)
+        ssh = recorder(self, "ssh", self.log, 'for last; do :; done\nexec sh -c "$last"')
+        self.git(self.clone, "config", "core.sshCommand", ssh)
+        self.git(self.clone, "config", "ssh.variant", "simple")
+        self.git(self.clone, "config", "remote.origin.url", f"ssh://example.invalid{self.origin}")
+        for key, table in ((HISTORY_LS_CLAUDE, UNSET), (SKILL_LS_CLAUDE, UNSET), (SKILL_LS_KEY, {"ブランチ名のキー": "proj-1", **UNSET})):
+            with self.subTest(file=key[0], command=key[1][:60]):
+                listed = self.sh(key, table, cwd=self.clone).stdout
+                self.assertEqual([line.split("\t")[1] for line in listed.splitlines()], ["refs/heads/claude/proj-1--fix"])
+                self.assertEqual(self.ran(), ["ssh"], "ssh's command ran, and saw no Webhook variable")
+        # without the subshell that takes them out, the same command hands them to it: what this test would see
+        subprocess.run(["git", "-C", self.clone, "ls-remote", "origin"], env=self.env, check=True, capture_output=True)
+        self.assertEqual(self.ran(), ["ssh seen"])
+
+    @runs(HISTORY_MERGE_TREE)
+    def test_merge_tree_with_a_merge_driver(self):  # a merge driver of the settings runs on a file both sides changed
+        if git_version() < (2, 38):
+            self.skipTest("git merge-tree --write-tree は git 2.38 から")
+        self.commit(self.seed, {".gitattributes": "*.txt merge=leak\n"}, "attributes")
+        self.git(self.seed, "push", "-q", "origin", "main")
+        ours = self.branch("ours", {"a.txt": "ours\n"}, "ours")
+        theirs = self.branch("theirs", {"a.txt": "theirs\n"}, "theirs")
+        self.git(None, "clone", "-q", self.origin, self.clone)
+        driver = recorder(self, "driver", self.log, "exit 0")
+        self.git(self.clone, "config", "merge.leak.driver", f"{driver} %O %A %B")
+        merged = self.sh(HISTORY_MERGE_TREE, {"親1": ours, "親2": theirs, **UNSET}, cwd=self.clone)
+        self.assertTrue(merged.stdout.strip())
+        self.assertEqual(self.ran(), ["driver"], "the merge driver ran, and saw no Webhook variable")
+        subprocess.run(["git", "-C", self.clone, "merge-tree", "--write-tree", ours, theirs], env=self.env, check=True, capture_output=True)
+        self.assertEqual(self.ran(), ["driver seen"], "without the subshell, it would")
+
+    @runs(HISTORY_TRAILERS, SKILL_LOG, HISTORY_PARENT_ON_BASE, CHECKS_BASE_SHA, PREPARE_IS_SHALLOW, PREPARE_TOPLEVEL, GIT_TOPLEVEL,
+          SKILL_MERGE_BASE)
+    def test_reads_that_run_as_they_are(self):  # every program of git's settings set, and a signed commit: none of them runs
+        self.git(None, "clone", "-q", self.origin, self.clone)
+        clone = self.clone
+        hooks = self.hooked(clone)
+        programs = config_programs(self, clone)
+        Path(clone, ".gitattributes").write_text("*.txt filter=leak diff=leak merge=leak\n", encoding="utf-8")
+        Path(clone, "a.txt").write_text("changed in the work tree\n", encoding="utf-8")
+        for key, value in (("gpg.program", recorder(self, "gpg", self.log, "exit 1")), ("log.showSignature", "true"),
+                           ("core.sshCommand", recorder(self, "ssh", self.log, "exit 1")),
+                           ("credential.helper", recorder(self, "credential", self.log, "exit 0")),
+                           ("merge.leak.driver", recorder(self, "driver", self.log, "exit 0")),
+                           ("core.pager", recorder(self, "pager", self.log, "cat")), ("trailer.auto-task.cmd", recorder(self, "trailer", self.log, "exit 0"))):
+            self.git(clone, "config", key, value)
+        tree, parent = self.git(clone, "rev-parse", "origin/main^{tree}", "origin/main").split()
+        signed = subprocess.run(["git", "-C", clone, "hash-object", "-t", "commit", "-w", "--stdin"], env=self.env, check=True, capture_output=True, text=True,
+                                input=f"tree {tree}\nparent {parent}\nauthor a <a@example.invalid> 1700000000 +0000\ncommitter a <a@example.invalid> 1700000000 +0000\n"
+                                      "gpgsig -----BEGIN PGP SIGNATURE-----\n \n iQ==\n -----END PGP SIGNATURE-----\n\nsigned\n\nAuto-Task: PROJ-1\n").stdout.strip()
+        self.git(clone, "update-ref", "refs/remotes/origin/claude/proj-1--signed", signed)
+        # the person's own git log, as git.md says it would: gpg.program runs for the signature
+        subprocess.run(["git", "-C", clone, "log", "--format=%H", "-1", signed], env=self.env, check=True, capture_output=True)
+        self.assertEqual(self.ran(), ["gpg seen"])
+        Path(hooks).write_text("", encoding="utf-8")
+        Path(programs).write_text("", encoding="utf-8")
+        trailers = self.sh(HISTORY_TRAILERS, {"既定のブランチ": "main", "ブランチ": "claude/proj-1--signed"}, cwd=clone).stdout
+        self.assertEqual(trailers, f"{signed} PROJ-1\n")
+        self.assertTrue(self.sh(SKILL_LOG, {"作業場所": sq(clone)}, cwd=clone).stdout.startswith(self.sha(clone, "HEAD") + "\n"))
+        self.assertEqual(self.sh(HISTORY_PARENT_ON_BASE, {"親": parent, "ベース": "main"}, cwd=clone).returncode, 0)
+        self.assertEqual(self.sh(CHECKS_BASE_SHA, {"ベース": "main"}, cwd=clone).stdout, parent + "\n")
+        self.assertEqual(self.sh(PREPARE_IS_SHALLOW, cwd=clone).stdout, "false\n")
+        self.assertEqual(self.sh(PREPARE_TOPLEVEL, cwd=clone).stdout.strip(), os.path.realpath(clone))
+        self.assertEqual(self.sh(GIT_TOPLEVEL, {"作業場所": sq(clone)}).stdout.strip(), os.path.realpath(clone))
+        self.assertEqual(self.sh(SKILL_MERGE_BASE, {"作業場所": sq(clone), "ベース": "main"}).stdout, parent + "\n")
+        self.assertEqual((self.ran(), Path(hooks).read_text(encoding="utf-8"), Path(programs).read_text(encoding="utf-8")), ([], "", ""),
+                         "no hook and no program of git's settings ran")
 
 
 if __name__ == "__main__":
