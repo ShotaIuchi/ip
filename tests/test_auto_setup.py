@@ -6,6 +6,7 @@ script that runs them, the arguments, the ways of sending a notice, the account 
 Elsewhere: the commands run in test_auto_commands.py (AC-4 and AC-15 SettingsTest, AC-6 and AC-16 NotifyTest, AC-11 SetupWriteTest), each rule
 is defined once in test_auto_consistency.py (AC-2, AC-13), and auto:task's line limits, settings.md and notify.md included,
 in test_auto_skill.py (AC-13).
+SetupChoicesTest checks how auto:setup asks, from docs/specs/2026-12-11-setup-choices.md ("setup-choices AC-1 … AC-9").
 """
 
 from __future__ import annotations
@@ -79,11 +80,11 @@ class SetupSkillTest(unittest.TestCase):
                                            "2つ目の mv の直前に小文字の名前のものが無いことを確かめ直し", "元の名前に戻して",
                                            "直した後はスクリプトを走らせ直し、書く段の `state` が `exists` か `new` になったことを確かめる",
                                            "直してから Step 1 からやり直す", "`found` のパスのうち `path` と大文字小文字だけが違う名前", "上の段から1つずつ",
-                                           "直すのを頼まれたら、走らせるコマンドを見せて確認を取ってから行う", "人に1つにまとめてもらう",
+                                           "直すかは、走らせるコマンドを本文で見せてから「選択式の質問」で聞き", "`直す` を選んだときだけ行う", "人に1つにまとめてもらう",
                                            "無いかは `files` の `pc` が `new` かで見る",
                                            # 決めた方針「書く先の途中のリンク」: shown where it really goes, asked, and not written by default
                                            "`state` が `redirected`（途中のディレクトリがリンクか、ファイルのリンクの数が2以上）なら",
-                                           "`real`（実際に書く先）を見せて、そこに書くかを聞く", "書くと答えたときだけ続け（既定は書かない",
+                                           "`real`（実際に書く先）を見せて、そこに書くかを「選択式の質問」で聞く（案は `書かない`（推奨）・`書く`）", "書くと答えたときだけ続け（既定は書かない",
                                            "`fingerprint` があれば `exists`、無ければ `new` と同じに扱う"))
         self.assertIn("**書く場所**: <`files` の書く段の `path`>（新しく作る | 更新する）<`redirected` なら: 実際に書く先は <`real`>>", code_blocks(setup_step(5))[0])
         # a group the errors leave undecided is not shown as a variable that is there (`unusable` names it)
@@ -96,12 +97,12 @@ class SetupSkillTest(unittest.TestCase):
         assert_words(self, setup_step(2), ("settings.md の「値の確かめ」", "今の値と出どころを表で見せる", "`errors` と伏せた行を見せ"))
         asked = setup_step(3)
         assert_words(self, asked, ("`notify`", "`none`", "`webhook`", "`slack:me`", "`slack:<チャンネル>`", "`slack-webhook-env`",
-                                   "`slack-workspace`", "`reviewers`", "`github-account`", "変えたいと言われたときだけ聞く",
+                                   "`slack-workspace`", "`reviewers`", "`github-account`",
                                    # 決めた方針「通知の組」: written together, at one tier
                                    "`notify` と組の値（settings.md の「通知の組」）は、書く段にまとめて書く",
                                    "`notify` の無い段に組の値だけを書くと設定の誤りになる",
                                    # 決めた方針「Webhook で送るとき」: no default name; one per workspace
-                                   "`slack-webhook-env`）を必ず聞いて書く（名前の既定は無い）", "ワークスペースごとに別の名前（例: `SLACK_WEBHOOK_PERSONAL`）を勧め"))
+                                   "`slack-webhook-env`）を必ず聞いて書く（名前の既定は無い）", "ワークスペースごとに別の名前を勧める"))
         # what was seen (a DM to oneself did not ring) apart from what was not (whether a Webhook rings)
         assert_words(self, asked, ("自分宛ての DM は通知音が鳴らなかった（2026-12-10 に確かめた）", "試しの通知で確かめてもらう（まだ確かめていない）"))
         checks = setup_step(4)
@@ -119,11 +120,12 @@ class SetupSkillTest(unittest.TestCase):
                                                                 "PC 全体の段では", "確かめず、そう伝える"))
         assert_words(self, labeled(checks, "設定の形"), ("スクリプトに `--draft <pc | repo> '<下書きのファイル>'`", "`errors` が無い（settings.md の「値の確かめ」）",
                                                      "出た `values` が、書いた後に効く値になる"))
-        self.assertIn("この内容で書きますか？", code_blocks(setup_step(5))[0])
+        self.assertIn("`この内容で書きますか？` を「選択式の質問」で聞く", setup_step(5))  # setup-choices AC-7: asked after the draft, not in it
+        self.assertNotIn("この内容で書きますか？", code_blocks(setup_step(5))[0])
         # a draft changed after it was shown goes through the checks again before it is shown again
         assert_words(self, setup_step(5), ("直した下書きで Step 4 からやり直し", "確かめた結果と一緒にもう一度見せる"))
         self.assertNotIn("直して、もう一度見せる", setup_step(5))
-        assert_words(self, setup_step(6), ("試しの通知を送るか聞く", "同意したときだけ", "notify.md の「送り方」", "同意が無ければ送らない",
+        assert_words(self, setup_step(6), ("試しの通知を送るかを「選択式の質問」で聞く", "`送る` を選んだときだけ", "notify.md の「送り方」", "`送らない` を選んだか、答えが無ければ送らない",
                                            # the test notice goes out only when the Step 4 checks found the group usable
                                            "Step 4 の確かめで組が使えた（`unusable` が `null` で、notify.md の「使えるかの確かめ」が通った。送るときのプロフィールの扱いもそのとおり）ときだけ"))
         self.assertNotIn("読み直さない", setup_step(6), "notify.md's 「使えるかの確かめ」 says it, once")
@@ -190,6 +192,278 @@ class SetupSkillTest(unittest.TestCase):
                                            "書かずに Step 1 からやり直す", "その出力の書く段の `path`", "`state` か `fingerprint` が Step 1 と違えば Step 1 からやり直し"))
         for text in (SETUP, *TASK_DOCS):
             self.assertNotRegex(text, r"hooks\.slack\.com/services/\w", "no Webhook URL is ever written down")
+
+
+class SetupChoicesTest(unittest.TestCase):
+    """docs/specs/2026-12-11-setup-choices.md: asked with the environment's multiple-choice tool, each answer choosing the next question."""
+
+    ASKING = sections(SETUP, "##")["聞き方"]
+
+    @staticmethod
+    def items(body: str) -> dict[str, str]:
+        """A step's numbered items by their bold label, each with its continuation lines."""
+        return dict(re.findall(r"(?ms)^\d+\. \*\*(.+?)\*\*(.*?)(?=^\d+\. |^- |\Z)", body))
+
+    @staticmethod
+    def bullets(body: str) -> list[str]:
+        """The nested bullets (`   - `) of a numbered item, each with its continuation lines."""
+        return re.findall(r"(?ms)^   - (.*?)(?=^   - |\Z)", body)
+
+    def asked(self, number: int) -> dict[str, str]:
+        """Step 3's numbered item `number` (1 the way and the people, 2 the questions for the way), its nested bullets by their first words."""
+        item = list(self.items(setup_step(3)).values())[number - 1]
+        return {bullet.split("（", 1)[0].split("なら", 1)[0].split("、", 1)[0].strip(): bullet for bullet in self.bullets(item)}
+
+    def test_the_tool(self):  # setup-choices AC-1, 決めた方針「選択式にする問いの範囲」
+        tool = labeled(self.ASKING, "選択式の質問")
+        assert_words(self, tool, ("実行環境の選択式の質問のツール（Claude Code では AskUserQuestion）で聞く",
+                                  "ツールの無い環境では、同じ問いを文章で、番号付きの案として出す",
+                                  # every question the person chooses, the checks' questions included
+                                  "Step 1 の書く段", "`redirected` のときに書くか", "PC 全体に書くか", "`cased` の名前を直すか", "Step 3 の項目",
+                                  "Step 4 の組織名が違えば直すか", "確かめられなかったものも書くか", "Step 5 の書くか", "Step 6 の試しの通知を送るか"))
+        self.assertNotIn("Codex", self.ASKING, "no other environment's tool is named: not checked")
+        # each of those steps asks through the one rule, with its choices
+        step1 = setup_step(1)
+        assert_words(self, step1, ("どちらも無ければ聞く（「選択式の質問」", "そこに書くかを「選択式の質問」で聞く"))
+        cannot = next(line for line in step1.splitlines() if "PC 全体に書くかを" in line)
+        assert_words(self, cannot, ("「選択式の質問」", "`書く`", "`書かない`"))
+        cased = step1.split("`cased` なら", 1)[1].split("```", 1)[0]
+        assert_words(self, cased, ("「選択式の質問」", "`直す`", "`直さない`"))
+        checks = setup_step(4)
+        assert_words(self, labeled(checks, "Slack の組織名"), ("違えば直すかを「選択式の質問」で聞く", "`直す`", "`直さない`"))
+        unchecked = next(line for line in checks.splitlines() if "確かめられなかったものも" in line)
+        assert_words(self, unchecked, ("「選択式の質問」", "`書く`", "`やめる`"))
+        for number in (3, 5, 6):
+            with self.subTest(step=number):
+                self.assertIn("「選択式の質問」", setup_step(number))
+
+    def test_the_choices(self):  # setup-choices AC-2, 決めた方針「案の並べ方」「レビュアーの候補」
+        assert_words(self, labeled(self.ASKING, "案の並べ方"), ("推奨の案を一番上に置き", "各案に何をするかとメリット・デメリットを書く",
+                                                           # Claude Code's AskUserQuestion: what does not fit goes through its free input
+                                                           "1回の呼び出しで問いは4つまで、案は2〜4つ", "ツールの自由入力（Claude Code の `Other`）で受けてよい"))
+        free = labeled(self.ASKING, "自由に書く値")
+        assert_words(self, free, ("環境変数の名前・ログイン名・チャンネル・ワークスペース・ほかの項目の値", "候補を案に並べ", "ツールの自由入力でも受ける", "推測で作らない"))
+        first = self.asked(1)
+        # the way is asked in two steps: four choices first, the connector's address in 2
+        way = first["通知の送り方"]
+        choices = way.split("案は", 1)[1].split("コネクタの宛先は", 1)[0]
+        self.assertEqual(re.findall(r"(?<![（])`(Webhook|コネクタ|送らない|書かない)`", choices), ["Webhook", "コネクタ", "送らない", "書かない"])
+        self.assertIn("コネクタの宛先は 2 で聞く", way)
+        connector = self.asked(2)["コネクタ"]
+        assert_words(self, connector, ("`自分宛ての DM`", "`チャンネル`"))
+        # reviewers: the value now and not writing it, nothing guessed
+        reviewers = first["レビューを頼む人"]
+        assert_words(self, reviewers, ("今の値", "`書かない`", "自由入力", "推測して並べない"))
+        assert_words(self, first["動かす GitHub のアカウント"], ("`gh api user` のログイン名を候補の案にする",))
+
+    def test_the_order(self):  # setup-choices AC-3
+        asked = setup_step(3)
+        self.assertIn("前の答えで次の問いを変えながら、次の順に聞く", asked)
+        items = self.items(asked)
+        self.assertEqual(list(items), ["送り方とアカウント・レビュアー", "送り方に合わせた問い", "選ばれた項目の値"])
+        assert_words(self, items["送り方とアカウント・レビュアー"], ("`notify`", "`reviewers`", "`github-account`"))
+        second = items["送り方に合わせた問い"]
+        assert_words(self, second, ("1 の送り方で変え", "「ほかに変える項目」と一緒に聞く"))
+        by_way = self.asked(2)
+        self.assertIn("`slack-webhook-env`", by_way["Webhook"])
+        self.assertIn("`slack-workspace`", by_way["コネクタ"])
+        self.assertIn("送る先のチャンネル", by_way["`チャンネル`"])
+        self.assertIn("「ほかに変える項目」で選ばれた項目だけ", items["選ばれた項目の値"])
+        for item in ("`slack-webhook-env`", "`slack-workspace`", "`pick`"):  # nothing of a later question is asked in the first
+            with self.subTest(item=item):
+                self.assertNotIn(item, items["送り方とアカウント・レビュアー"])
+
+    def test_the_webhook_help_only_for_a_webhook(self):  # setup-choices AC-4
+        asked = setup_step(3)
+        webhook = self.asked(2)["Webhook"]
+        assert_words(self, webhook, ("問いの前の本文で、Slack で Incoming Webhook を作る手順の要点と、「守ること」の「環境変数の入れ方の例」を出す",))
+        for words in ("Incoming Webhook を作る", "「環境変数の入れ方の例」"):
+            with self.subTest(words=words):
+                self.assertEqual(asked.count(words), 1, "told in Step 3 only where a Webhook was chosen")
+                self.assertEqual(asked.replace(webhook, "").count(words), 0)
+
+    def test_the_values_now(self):  # setup-choices AC-5, 決めた方針「案の並べ方」
+        shown = setup_step(2)
+        assert_words(self, shown, ("`read` が空・`errors` が空・すべての項目の出どころが `既定`）なら、表は出さず", "1行で伝える",
+                                   "そうでなければ、今の値と出どころを表で見せる", "Step 3 の各問いに、その項目の今の値と出どころを添える（「今の値の添え方」）"))
+        now = labeled(self.ASKING, "今の値の添え方")
+        # the value now is the written tier's, a mark on the choice of the same value, never a choice of its own
+        assert_words(self, now, ("各問いに、その項目の今の値と出どころ（Step 2）を添える", "書く段に書いてある値", "別の案にせず", "`（今の値）` と印を付ける",
+                                 "ほかの段から来ている値は、問いの文に出どころと添えるだけ"))
+        self.assertIn("送り方で今の値を選んでも、組の値の問いは出す", self.items(setup_step(3))["送り方に合わせた問い"])
+
+    def test_not_written_only_outside_the_group(self):  # 決めた方針「案の並べ方」: a group cut in two is an error that cannot be chosen
+        rule = labeled(self.ASKING, "書かない")
+        assert_words(self, rule, ("書く段にその項目の行を置かない", "あれば消して次の段に任せる", "送り方と、組の外の項目の問いにだけ置き",
+                                  "`slack-webhook-env`・`slack-workspace`・チャンネル", "の問いには置かない", "送り方で `書かない` を選ぶ"))
+        first = self.asked(1)
+        for name in ("通知の送り方", "レビューを頼む人", "動かす GitHub のアカウント"):
+            with self.subTest(outside=name):
+                self.assertIn("`書かない`", first[name])
+        for way, bullet in self.asked(2).items():  # the group's values: the env's name, the workspace, the channel
+            with self.subTest(group=way):
+                self.assertNotIn("書かない", bullet)
+
+    def test_the_recommended(self):  # 決めた方針「推奨の決め方」: written in the skill, the same on every run
+        assert_words(self, labeled(self.ASKING, "推奨"), ("その問いを聞く Step に書く", "設定が正しくなる側を推奨にする", "`直す`", "`redirected`", "`書かない` を推奨"))
+        self.assertIn("PC 全体の設定が無ければ PC 全体を、あればこのリポジトリの段を勧める", setup_step(1))
+        first, second = self.asked(1), self.asked(2)
+        # 決めた方針「推奨の段による分け方」: Webhook and the logged-in account only for the PC tier with nothing written there
+        assert_words(self, first["通知の送り方"], ("`Webhook`（`webhook`。PC 全体の段で今の値が無いときの推奨", "claude.ai のアカウントに結び付き"))
+        assert_words(self, first["レビューを頼む人"], ("推奨は今の値、無ければ `書かない`",))
+        assert_words(self, first["動かす GitHub のアカウント"], ("`gh api user` のログイン名を候補の案にする（PC 全体の段で今の値が無いときの推奨）",))
+        # 決めた方針「問いの細かい決まり」(5): the name now comes first, the example name only when there is none
+        assert_words(self, second["Webhook"], ("推奨の案は今の値、無ければ `SLACK_WEBHOOK_PERSONAL`",))
+        assert_words(self, second["コネクタ"], ("`Organization Name`", "（推奨）"))
+        # 決めた方針「コネクタの宛先の推奨」: the address now, else a channel (a DM to oneself did not ring)
+        assert_words(self, second["コネクタ"], ("推奨は今の値、無ければ `チャンネル`",))
+        self.assertNotIn("無ければ `自分宛ての DM`", second["コネクタ"])
+        # 決めた方針「問いの細かい決まり」(6): each other item's value has its choices and its recommended one
+        values = self.items(setup_step(3))["選ばれた項目の値"]
+        assert_words(self, values, ("推奨は今の値、無ければ `書かない`",))
+        merge = values.split("`merge-method` の案は", 1)[1].split("。", 1)[0]
+        self.assertEqual(re.findall(r"`([^`]+)`", merge), ["squash", "merge", "rebase", "書かない"])
+        rest = values.split("`pick`・`max-new`・`trusted-bots` の案は", 1)[1].split("。", 1)[0]
+        assert_words(self, rest, ("今の値", "`書かない`", "`別の値を書く`"))
+        self.assertIn("`直す`（推奨）", labeled(setup_step(4), "Slack の組織名"))
+        self.assertIn("`書く`（推奨）", setup_step(5))
+        self.assertIn("`送る`（推奨", setup_step(6))
+        self.assertIn("`無い`（推奨）", labeled(setup_step(3), "ほかに変える項目"))
+
+    def test_the_recommended_by_tier(self):  # 決めた方針「推奨の段による分け方」: going with the recommended changes nothing not meant to change
+        rule = labeled(self.ASKING, "推奨")
+        # the value written in the tier first, every item; without one, the PC tier's recommended or the repository's `書かない`
+        assert_words(self, rule, ("項目の問いは、書く段に今の値があればそれを推奨にする（送り方・アカウントも", "PC 全体の段では Step 3 に書いた推奨",
+                                  "リポジトリごとの段では `書かない`（PC 全体に任せる）を推奨にする", "変えるつもりの無い設定を変えず",
+                                  # the group's values have no `書かない`: they keep Step 3's recommended in either tier
+                                  "`書かない` を置かない組の値の問いは、段によらず Step 3 の推奨にする"))
+        self.assertLess(rule.find("書く段に今の値があれば"), rule.find("リポジトリごとの段では `書かない`"), "the value now before the tier's default")
+        first = self.asked(1)
+        for name in ("通知の送り方", "動かす GitHub のアカウント"):
+            with self.subTest(item=name):  # Step 3's recommended for these is only the PC tier's, with nothing written there
+                bullet = first[name]
+                self.assertIn("PC 全体の段で今の値が無いときの推奨", bullet)
+                self.assertEqual(bullet.count("推奨"), bullet.count("PC 全体の段で今の値が無いときの推奨"), "no recommended for every tier")
+        # `書かない` is always a choice for the account, not only when the value now differs
+        account = first["動かす GitHub のアカウント"]
+        assert_words(self, account, ("今の値が違えばそれも案にする。", "`書かない` はいつも案に置く"))
+        self.assertNotIn("それと、`書かない`", account)
+
+    def test_the_same_webhook_name(self):  # 決めた方針「推奨の段による分け方」: the repository tier is not steered to another tier's Webhook
+        webhook = self.asked(2)["Webhook"]
+        default = webhook.find("無ければ `SLACK_WEBHOOK_PERSONAL`")
+        same = webhook.find("ただしリポジトリごとの段で今の値が無く、ほかの段がその名前を使っていれば")
+        self.assertNotEqual(-1, same)
+        self.assertLess(default, same, "an exception to the example name")
+        rest = webhook[same:]
+        # the other tiers' names: the script's `unset`, which holds only theirs while the tier has no name
+        assert_words(self, rest, ("Step 1 の出力の `unset` にあれば", "書く段に名前が無いので、ほかの段の名前だけが並ぶ",
+                                  "`別の値を書く` を推奨にし", "問いの文で", "ワークスペースごとに名前を分けるよう伝える"))
+
+    def test_free_text_is_checked_for_a_url(self):  # 決めた方針「答えが無い・自由入力の答え」: the value asked in text after `別の値を書く` too
+        rule = labeled(self.ASKING, "答えが無い・自由入力の答え")
+        assert_words(self, rule, ("自由入力の答えと、`別の値を書く` の後に文章で聞いた答えは、どちらも使う前に settings.md の「URL らしい値」で確かめ",
+                                  "文章で聞いた答えならその値を聞き直す"))
+        free = labeled(self.ASKING, "自由に書く値")
+        asked = free.split("`別の値を書く` を選んだら", 1)[1]
+        assert_words(self, asked, ("続けて値だけを文章で聞く", "どちらの答えも「答えが無い・自由入力の答え」のとおり確かめる"))
+
+    def test_choosing_the_way_again(self):  # the connector with no workspace: what becomes of the call's other answers
+        connector = self.asked(2)["コネクタ"]
+        assert_words(self, connector, ("`送り方を選び直す`（選んだら、同じ呼び出しのほかの答えは捨てて、1 の送り方だけを聞き直し、2 からやり直す）",))
+
+    def test_no_answer_and_free_input(self):  # 決めた方針「答えが無い・自由入力の答え」: one rule, which the steps point at
+        rule = labeled(self.ASKING, "答えが無い・自由入力の答え")
+        assert_words(self, rule, ("答えが無い・断られた問い", "推測で決めない", "書く段・書くか・直すか・送るか", "書かない・直さない・送らない側にして止める",
+                                  "聞き直す", "Step 5 は除く",
+                                  # a URL in the free input is a URL pasted in the chat: written nowhere, the draft included
+                                  "settings.md の「URL らしい値」で確かめ", "「守ること」のチャットに貼られたときと同じに扱い", "下書きの一時ファイルにも"))
+        self.assertTrue(self.ASKING.rstrip().split("\n- ")[-1].startswith("**答えが無い・自由入力の答え**"), "the asking's last rule")
+        redirected = setup_step(1).split("`state` が `redirected`", 1)[1].split("\n- ", 1)[0]
+        self.assertIn("「答えが無い・自由入力の答え」", redirected)
+        confirm, notice = setup_step(5), setup_step(6)
+        for name, text in (("Step 5", confirm), ("Step 6", notice)):
+            with self.subTest(step=name):
+                self.assertIn("「答えが無い・自由入力の答え」", text)
+        assert_words(self, confirm, ("自由入力に書かれた答え", "`直す` として扱う"))
+        assert_words(self, notice, ("自由入力の答えは聞き直す",))
+        # the question for the env's name asks for a name, not the URL
+        assert_words(self, self.asked(2)["Webhook"], ("URL ではなく、URL を入れる環境変数の名前",))
+        self.assertNotIn("答えが無い", sections(SETUP, "##")["守ること"], "守ること is not changed: the asking holds it")
+
+    def test_no_answer_keeps_the_line(self):  # 決めた方針「問いの細かい決まり」(3): no answer leaves the line; only the choice `書かない` takes it out
+        rule = labeled(self.ASKING, "答えが無い・自由入力の答え")
+        unanswered = rule.split("項目の問いなら", 1)[1].split("\n", 1)[0]
+        assert_words(self, unanswered, ("その項目は変えない", "書く段の行をそのまま残す", "行を消す `書かない` の案とは違う", "組の3つとも変えない",
+                                        "「守ること」で、決まらなければ書かない"))
+        self.assertNotIn("その項目は書かない", rule)
+        # the items not asked are not changed either: Step 3 says so in the words of keeping the line, apart from the choice
+        intro = setup_step(3).split("\n1. ", 1)[0]
+        assert_words(self, intro, ("聞かなかった項目は変えず、書く段の行をそのまま残す",))
+        self.assertNotIn("変えない項目は書かない", SETUP)
+
+    def test_not_written_takes_the_whole_group(self):  # 決めた方針「問いの細かい決まり」(2): `書かない` for the way takes all three lines out
+        rule = labeled(self.ASKING, "書かない")
+        self.assertIn("送り方の `書かない` は", rule)
+        way = rule.split("送り方の `書かない` は", 1)[1]
+        assert_words(self, way, ("組の3項目（`notify`・`slack-webhook-env`・`slack-workspace`）の行をまとめて消す",
+                                 # Step 4 keeps every line but those asked to change: all three are
+                                 "Step 4 で変えると言われた項目になる"))
+        self.assertIn("`書かない` なら組の3項目の行をまとめて消す", self.items(setup_step(3))["送り方に合わせた問い"])
+
+    def test_one_candidate_is_still_chosen(self):  # 決めた方針「問いの細かい決まり」(1): no question falls back to text for want of choices
+        assert_words(self, labeled(self.ASKING, "案の並べ方"), ("案の数には `書かない` も数える",))
+        free = labeled(self.ASKING, "自由に書く値")
+        assert_words(self, free, ("候補が1つ（`書かない` も数える）でも、その値と `別の値を書く` の2案にして、選択式に残す",
+                                  "候補が無い問い", "`別の値を書く` と、Step 3 のその問いに書いた代わりの案の2案にする",
+                                  "`別の値を書く` を選んだら、続けて値だけを文章で聞く"))
+        self.assertNotIn("候補が2つに満たない", SETUP)
+        by_way = self.asked(2)
+        # the questions that can have no candidate name their other choice, one of the group's own values
+        assert_words(self, by_way["`チャンネル`"], ("`別の値を書く`（推奨）と、代わりの案の `自分宛ての DM に替える`（`slack:me`）",))
+        assert_words(self, by_way["コネクタ"], ("代わりの案は `送り方を選び直す`",))
+        assert_words(self, self.asked(1)["レビューを頼む人"], ("`別の値を書く` の案",))
+
+    def test_the_calls(self):  # 決めた方針「問いの細かい決まり」(7): the calls as they happen, split past four questions
+        assert_words(self, labeled(self.ASKING, "案の並べ方"), ("問いが4つを超えるなら、呼び出しを分ける",))
+        intro = setup_step(3).split("\n1. ", 1)[0]
+        order = ["1 の3問", "2 の問いと `ほかに変える項目はありますか？`", "2 の答えで決まる続き", "チャンネル名", "4項目の複数選択", "3 の値"]
+        places = [intro.find(words) for words in order]
+        self.assertNotIn(-1, places, order)
+        self.assertEqual(places, sorted(places), "the multiple choice and the channel come after 2, the values after them")
+        assert_words(self, intro, ("問いが4つを超えるなら分ける",))
+        self.assertNotIn("それぞれ1回の呼び出し", SETUP)
+
+    def test_the_other_items(self):  # setup-choices AC-6, 決めた方針「ほかに変える項目の聞き方」
+        others = labeled(setup_step(3), "ほかに変える項目")
+        listed = re.search(r"((?:`[a-z-]+`・?)+) を案にした、複数を選べる問い", others)
+        self.assertIsNotNone(listed)
+        asked = {"notify", "slack-webhook-env", "slack-workspace", "reviewers", "github-account"}
+        self.assertEqual(re.findall(r"`([a-z-]+)`", listed.group(1)), [item for item in ITEMS if item not in asked], "every other item, in the table's order")
+        self.assertIn("既定はどれも変えない", others)
+        # asked first whether there is any, so no answer of choosing nothing is relied on
+        whether = re.search(r"`無い`（推奨）・`ある`.*?`ある` のときだけ", others, re.S)
+        self.assertIsNotNone(whether)
+        self.assertLess(whether.end(), listed.start(), "the multiple choice only after `ある`")
+        self.assertNotIn("何も選ばなければ", others)
+        self.assertNotIn("変えたいと言われたときだけ", SETUP)
+
+    def test_writing_and_the_test_notice_are_chosen(self):  # setup-choices AC-7
+        confirm = setup_step(5)
+        assert_words(self, confirm, ("下書きを本文で見せる", "見せてから、`この内容で書きますか？` を「選択式の質問」で聞く",
+                                     "書くのは `書く` を選んだときだけにする", "`やめる` を選んだか、答えが無ければ", "書かずに止める",
+                                     "`直す` を選んだら、直すところを聞き", "直した下書きで Step 4 からやり直し"))
+        self.assertEqual(re.findall(r"`(書く|直す|やめる)`", confirm.split("この内容で書きますか？", 1)[1].split("。", 1)[0]), ["書く", "直す", "やめる"])
+        notice = setup_step(6)
+        assert_words(self, notice, ("試しの通知を送るかを「選択式の質問」で聞く", "`送る` を選んだときだけ", "`送らない` を選んだか、答えが無ければ送らない"))
+        self.assertEqual(re.findall(r"`(送る|送らない)`", notice.split("試しの通知を送るかを", 1)[1].split("。", 1)[0]), ["送る", "送らない"])
+
+    def test_the_version(self):  # setup-choices AC-9
+        self.assertLessEqual(len(SETUP.splitlines()), SETUP_LINES)
+        for kind in (".claude-plugin", ".codex-plugin"):
+            with self.subTest(kind=kind):
+                self.assertEqual(load(AUTO / kind / "plugin.json")["version"], "0.3.0")
+        self.assertRegex(README, r"(?m)^\| \[auto\]\(plugins/auto\) \| 0\.3\.0 \| `task` \|")
 
 
 class SettingsDocTest(unittest.TestCase):
