@@ -1,0 +1,6 @@
+{
+  "name": "inbox",
+  "version": "0.1.0",
+  "description": "An inbox page where unattended agents leave questions that need a person's decision, and pick up the answers later",
+  "author": { "name": "ShotaIuchi" }
+}

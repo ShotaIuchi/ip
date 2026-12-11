@@ -1,0 +1,11 @@
+{
+  "description": "While autoAllow is true in ~/.config/ip-inbox/config.json, allow without a prompt only the inbox skills' own calls (the list is in hooks/allow.py): the Artifact tools of the configured MCP server on a configured inbox, the question notice through the configured Slack server to its destination, the fixed scan.py, record.py, copies.py and clock.py commands, and reading the config file and this plugin's files. A Bash call whose text holds a path of a script of this plugin anywhere (a here-document's body, quotes and substitutions too; hooks/shell.py looks for it) and is neither a fixed form nor one command that only reads (no | ; & < > $ ` ( ) { } or newline, its first word a reader such as cat, grep, rg or a git that only reads) is denied whatever the config. What is not known is denied, so a piped read of a script or a here-document whose body names one is denied too, and with --plugin-dir the working copy's scripts count. The deny is a watch, not a guarantee: a relative path after cd or a path built from a variable, a substitution or a glob is not found. The matcher is broad because the server names come from the config; allow.py checks the full name",
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "^(Bash|Read|mcp__.+__(db_get|db_list|db_query|db_write|db_whoami|db_profiles|upload_asset|delete_asset|list_assets|get_artifact|slack_send_message))$",
+        "hooks": [ { "type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/allow.py\"" } ]
+      }
+    ]
+  }
+}

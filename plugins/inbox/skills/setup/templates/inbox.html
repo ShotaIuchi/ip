@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>受け箱</title>
+<meta name="claude:search" content="エージェントが出した判断待ちの問いを、状態ごとのカンバンかタスクごとのまとまりで並べ、
+開いて選択肢を選んで答える受け箱のページ。答えはこのページのデータに残り、エージェントが後で受け取る。
+白地に淡い緑のトレイと緑の差し色の、すっきりした作業ボードの見た目。">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="inbox.css">
+<script type="application/json" id="ip-inbox">{"template": 1, "name": ""}</script>
+</head>
+<body>
+<header class="hd">
+<div class="wrap">
+<div class="brand"><span class="logo">inbox</span><span id="boxname">受け箱</span></div>
+<h1 id="headline">読み込んでいます…</h1>
+<p class="lede" id="lede"></p>
+<div class="stats" id="stats"></div>
+</div>
+</header>
+<div class="wrap">
+<div class="bar">
+<div class="seg" role="group" aria-label="並べ方">
+<button type="button" data-view="board" aria-pressed="true">状態で並べる</button>
+<button type="button" data-view="tasks" aria-pressed="false">タスクで並べる</button>
+</div>
+<div class="chips" id="chips" role="group" aria-label="呼ぶ側で絞り込む"></div>
+<input class="search" id="q" type="search" placeholder="問い・タスクで探す" aria-label="問い・タスクで探す">
+</div>
+<p class="status" id="status" role="status"></p>
+<main>
+<div class="board" id="board"></div>
+<div class="tasks" id="tasks" hidden></div>
+</main>
+<p class="foot">
+答えはこの受け箱のデータに残り、受け箱を開ける人に見えます。残した答えは取り消せません。変えたいときは、受け取られる前に別の答えを足すと、食い違いとして残ります。
+</p>
+</div>
+<div class="scrim" id="scrim" hidden></div>
+<aside class="drawer" id="drawer" role="dialog" aria-modal="true" aria-labelledby="dw-title" hidden>
+<div class="dw-top">
+<span id="dw-state"></span><button type="button" class="x" id="dw-x" aria-label="閉じる">×</button>
+</div>
+<div class="dw-scroll" id="dw-scroll">
+<div id="dw-main"></div>
+<div id="dw-hist"></div>
+<div id="dw-form"></div>
+</div>
+</aside>
+<script src="inbox-patterns.js"></script>
+<script src="inbox-data.js"></script>
+<script src="inbox.js"></script>
+</body>
+</html>
