@@ -62,8 +62,12 @@ README など、GitHub のリポジトリにあるファイル（github.com と 
 
 - **場所の書き方**: `<host>/<owner>/<repo>/<パス>（ブランチ: <ブランチ>）`。ファイルの URL（`.../blob/<ブランチ>/<パス>`）で示されたら、URL エンコードを戻してこの形に直す。
   ブランチの指定が無ければ、そのリポジトリの既定のブランチ（`gh api 'repos/<owner>/<repo>' --jq '.default_branch'`）を書いておく。
-- **読み方**: `gh api -X GET -H 'Accept: application/vnd.github.raw+json' 'repos/<owner>/<repo>/contents/<パス>' -f ref='<ブランチ>'`
-  （`<パス>` は contents の URL の中でだけ `/` を残して各部分を URL エンコードし、`-f` の値は生のまま渡す（`gh` がエンコードする）。版の印のコマンドも同じ）。
+- **読み方**: `gh api -X GET -H 'Accept: application/vnd.github.raw+json' 'repos/<owner>/<repo>/contents/<URL エンコードしたパス>' -f ref='<ブランチ>'`
+  （`<URL エンコードしたパス>` は、パスを `/` で分けた各部分を URL エンコードして `/` でつないだもので、
+  `env HOME=/dev/null jq -rn --arg v '<パス>' '$v|split("/")|map(@uri|explode|map({"33": "%21", "39": "%27", "40": "%28", "41": "%29", "42": "%2A"}[tostring] // ([.]|implode))|add // "")|join("/")'` で作る。
+  jq 1.6 までの `@uri` は `!*'()` を残すので、それも `%XX` にして、各部分を予約しない文字（`A-Za-z0-9-._~`）と `%XX` だけにする（残すと、単一引用符の中に置いたときに `'` が引用を閉じる）。
+  jq は `env HOME=/dev/null` で走らせ、利用者の `~/.jq`（組み込みの関数を差し替えうる）で結果を変えない。
+  エンコードするのは contents の URL の中だけで、`-f` の値はこのコマンドでも版の印のコマンドでも生のまま渡す（`gh` がエンコードする））。
 - **版の印**: `commit:<値>`。値はそのパスとブランチの最新のコミットの sha。
   `gh api -X GET 'repos/<owner>/<repo>/commits' -f path='<パス>' -f sha='<ブランチ>' -f per_page=1 --jq '.[0].sha'`
 - **届かないとき**: `gh` が無い・そのホストにログインしていない、`Not Found`（404）が返る、印が空（`null`。そのブランチにそのパスが無い）、通信のエラー。

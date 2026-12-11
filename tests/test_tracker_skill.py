@@ -2,15 +2,17 @@
 on importing the operating rules from outside documents (docs/specs/2026-11-25-tracker-sources.md, "sources AC-1 … AC-7"),
 on viewing tickets in a common shape (docs/specs/2026-11-25-tracker-view.md, "view AC-1 … AC-9"),
 on choosing how a view is shown with display formats (docs/specs/2026-11-26-tracker-view-formats.md, "formats AC-1 … AC-9"),
-and on building artifact pages from HTML templates and two shared scripts (docs/specs/2026-11-26-tracker-view-templates.md,
-"templates AC-1 … AC-9").
+on building artifact pages from HTML templates and two shared scripts (docs/specs/2026-11-26-tracker-view-templates.md,
+"templates AC-1 … AC-9"), and on the unattended rules and the unattended GitHub reference that auto:task relies on
+(docs/specs/2026-12-04-auto-task.md, "auto AC-12, AC-14, AC-16, AC-29, AC-31").
 
 SKILL.md and the reference files are instructions for an AI, so these tests cannot run the skills, and they do not pin
 the wording of the instructions. They confirm the manifests and versions, the frontmatter and the length limits, that
 each reference file has a non-empty section for every common verb, that the operating-file format has the agreed
 headings, that decompose carries no tool-specific operation, and that no file names a real project or asks for
 credentials to be written down. For the sources, they confirm that every source kind has the agreed parts, that the
-record table has the agreed columns, and that setup and issue point at the import and the version check. For the view,
+record table has the agreed columns, that setup and issue point at the import and the version check, and they run the
+encoding of a GitHub file's path for the contents URL as written. For the view,
 they confirm the view format's items, common fields, output kinds and reading order, that the default views are written
 with those items, that each tool reference says how (or whether) a page can refetch it, and that the view skill names
 the rules it must keep. For the formats, they confirm the format items, groups, kinds and update values, that the built-in
@@ -20,13 +22,26 @@ and the HTML templates as text (no JavaScript is run): neither script puts value
 calls and the https check, every template carries the marks its type needs and no script other than the marker JSON and the
 two scripts, the
 built-in formats point at templates that exist, and the view skill copies a template and writes only the marker JSON.
+For auto:task, they confirm that the unattended rules live in references/unattended.md with the cases that return a reason
+instead of acting and work only in a session whose user prompt starts with `/auto:task`, that issue's SKILL.md points at it
+from the write-confirmation rule, that 「見る」 fetches the label records, the description editors and the assignable people
+only when the request asks for them, that the interactive github.md stays on `gh` as it was, and that the unattended
+github-rest.md, which unattended.md points at, writes only the allowed operations through `gh api` on the repository's own
+paths (no GraphQL, no `search/`, no `user`: the login comes in the request), its 「探す」 paging until it holds the issues asked
+for (50 by default) or reaches the last page, run through jq on a page that holds pull requests too. Jira's 「探す」 warns that
+`!=` misses an empty field.
 """
 
 from __future__ import annotations
 
 import json
+import os
 import re
+import shutil
+import subprocess
+import tempfile
 import unittest
+import urllib.parse
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -38,7 +53,10 @@ VIEW_DIR = TRACKER / "skills" / "view"
 
 ISSUE = ISSUE_DIR / "SKILL.md"
 SETUP = SETUP_DIR / "SKILL.md"
-TOOL_REFERENCES = sorted((ISSUE_DIR / "references").glob("*.md"))
+UNATTENDED = ISSUE_DIR / "references" / "unattended.md"  # the rules for unattended callers, not a tool reference
+GITHUB_REST = ISSUE_DIR / "references" / "github-rest.md"  # GitHub for unattended callers only, not a tool reference
+TOOL_REFERENCES = sorted(p for p in (ISSUE_DIR / "references").glob("*.md") if p not in (UNATTENDED, GITHUB_REST))
+GITHUB = ISSUE_DIR / "references" / "github.md"
 FORMAT = SETUP_DIR / "references" / "tracker-format.md"
 SOURCES = SETUP_DIR / "references" / "sources.md"
 DECOMPOSE = DEV / "skills" / "decompose" / "SKILL.md"
@@ -55,12 +73,12 @@ TEMPLATE_KINDS = {"表": TEMPLATES / "table.html", "カンバン": TEMPLATES / "
 TEMPLATE_FILES = [*SCRIPTS, *TEMPLATE_KINDS.values()]
 PERSONAL_TEMPLATES = "~/.config/ip-tracker/templates/"
 VIEW_DOCS = [VIEW, VIEW_FORMAT, DEFAULT_VIEWS, DISPLAY_FORMAT, DEFAULT_FORMATS]
-ALL_DOCS = [ISSUE, SETUP, *TOOL_REFERENCES, FORMAT, SOURCES, DECOMPOSE, *VIEW_DOCS]
+ALL_DOCS = [ISSUE, SETUP, *TOOL_REFERENCES, UNATTENDED, GITHUB_REST, FORMAT, SOURCES, DECOMPOSE, *VIEW_DOCS]
 
 VERBS = ("探す", "見る", "作る", "子を作る", "更新", "状態を進める", "コメント", "依存を付ける", "工数を記録する")
 FORMAT_HEADINGS = ("接続先", "状態の流れ", "課題の種類と必須項目", "テンプレート", "ラベルと命名", "工数", "代わりの決まり", "その他")
 LINE_LIMITS = {ISSUE: 150, SETUP: 150, FORMAT: 115, SOURCES: 100, DECOMPOSE: 221,
-               ISSUE_DIR / "references" / "jira.md": 110, ISSUE_DIR / "references" / "github.md": 110,
+               ISSUE_DIR / "references" / "jira.md": 110, ISSUE_DIR / "references" / "github.md": 110, UNATTENDED: 50, GITHUB_REST: 60,
                VIEW: 170, VIEW_FORMAT: 100, DEFAULT_VIEWS: 100, DISPLAY_FORMAT: 120, DEFAULT_FORMATS: 100,
                RUNTIME: 700, RENDER: 450, **{path: 150 for path in TEMPLATE_KINDS.values()}}
 SOURCE_KINDS = ("Google Docs", "Gist", "GitHub のファイル", "Confluence", "URL")
@@ -141,6 +159,49 @@ def relative(path: Path) -> str:
     return path.relative_to(ROOT).as_posix()
 
 
+def jq_keys(body: str) -> set[str]:
+    """The keys of the object the first `--jq '…{…}'` in `body` builds (`name` or `name: expression`)."""
+    match = re.search(r"--jq '[^'{]*\{(.*?)\}'", body, re.S)
+    if match is None:
+        raise AssertionError("no --jq object")
+    return object_keys(match.group(1))
+
+
+def jq_issue_keys(command: str) -> set[str]:
+    """The keys of each issue a listing command keeps: the `| {…}` that ends the `issues: [ … ]` its `--jq` builds."""
+    match = re.search(r"--jq '[^']*issues: \[[^']*\| \{([^{}]*)\}\]\}'", command)
+    if match is None:
+        raise AssertionError("no issues list in the --jq")
+    return object_keys(match.group(1))
+
+
+def object_keys(inside: str) -> set[str]:
+    """The keys of a jq object, given the text between its braces."""
+    keys, depth, part = set(), 0, ""
+    for char in inside + ",":
+        depth += {"[": 1, "(": 1, "{": 1, "]": -1, ")": -1, "}": -1}.get(char, 0)
+        if char == "," and depth == 0:
+            keys.add(part.split(":", 1)[0].strip())
+            part = ""
+        else:
+            part += char
+    return keys
+
+
+def code_commands(text: str) -> list[str]:
+    """Commands in fenced code blocks, a command running on over `\\` line ends and over newlines inside single quotes."""
+    found = []
+    for block in re.findall(r"```[^\n]*\n(.*?)```", text, re.S):
+        buffer = ""
+        for line in re.sub(r"\\\n\s*", " ", block).splitlines():
+            buffer = f"{buffer}\n{line}" if buffer else line.strip()
+            if buffer.count("'") % 2 == 0:
+                if buffer:
+                    found.append(buffer)
+                buffer = ""
+    return found
+
+
 class ManifestTest(unittest.TestCase):
     def test_tracker_manifests_and_marketplace(self):  # AC-1, sources AC-1
         for kind in (".claude-plugin", ".codex-plugin"):
@@ -214,10 +275,23 @@ class ReferenceTest(unittest.TestCase):
             r"|github\.com/(?!<)[\w.-]+"              # a real GitHub owner
             r"|\b[A-Z][A-Z0-9]+-\d+\b"                 # a real issue key
         )
-        for path in [*TOOL_REFERENCES, FORMAT, SOURCES, *VIEW_DOCS, *TEMPLATE_FILES]:  # view AC-8, templates AC-8
+        for path in [*TOOL_REFERENCES, UNATTENDED, GITHUB_REST, FORMAT, SOURCES, *VIEW_DOCS, *TEMPLATE_FILES]:  # view AC-8, templates AC-8
             for number, line in enumerate(read(path).splitlines(), 1):
                 with self.subTest(path=relative(path), line=number):
                     self.assertIsNone(real_value.search(line.replace("<site>.atlassian.net", "")), line)
+
+
+def write_operations(text: str) -> set[str]:
+    """The writes the code blocks of a tool reference run: each `-X <method> '<path>'` that is not a read, the endpoint after
+    the issue in that path (`/sub_issues`, `/dependencies/blocked_by` …), and `gh api graphql`."""
+    found = set()
+    for command in code_commands(text):
+        if re.match(r"gh api graphql\b", command):
+            found.add("gh api graphql")
+        for method, path in re.findall(r"-X (POST|PATCH|PUT|DELETE) '([^']+)'", command):
+            found.add(f"-X {method} '{path}'")
+            found.update(re.findall(r"issues/<[^>]+>(/[a-z_/]+)$", path))
+    return found
 
 
 class DecomposeTest(unittest.TestCase):
@@ -226,6 +300,12 @@ class DecomposeTest(unittest.TestCase):
         for path in TOOL_REFERENCES:
             operations |= set(re.findall(r"`([a-z]+[A-Z]\w+)`", read(path)))  # MCP operations and GraphQL mutations
             operations |= set(re.findall(r"`(gh (?:issue|api|project|label) \w+)", read(path)))
+        # the unattended GitHub reference writes through REST: its writes are tool operations decompose must not carry either
+        written = write_operations(read(GITHUB_REST))
+        for operation in ("-X POST 'repos/<owner>/<repo>/issues/<N>/comments'", "-X PATCH 'repos/<owner>/<repo>/issues/<N>'"):
+            with self.subTest(collected=operation):
+                self.assertIn(operation, written)
+        operations |= written
         text = read(DECOMPOSE)
         for operation in sorted(operations):
             with self.subTest(operation=operation):
@@ -383,6 +463,46 @@ class SourcesTest(unittest.TestCase):
             if re.search(r"\s-f\s", command):
                 with self.subTest(command=command):
                     self.assertIn("-X GET", command)
+
+    def test_github_path_is_encoded_for_the_contents_url(self):  # GitHub file: the path goes into the URL encoded, the -f values raw
+        reading = sections_parts(sections(read(SOURCES), "##")["GitHub のファイル"])["読み方"]
+        self.assertIn("'repos/<owner>/<repo>/contents/<URL エンコードしたパス>'", reading)
+        self.assertIn("env HOME=/dev/null jq -rn --arg v '<パス>' '$v|split(\"/\")|map(@uri|", reading)
+        mark = sections_parts(sections(read(SOURCES), "##")["GitHub のファイル"])["版の印"]
+        self.assertIn("-f path='<パス>'", mark)
+
+    @unittest.skipUnless(shutil.which("bash") and shutil.which("jq"), "bash か jq が無い")
+    def test_github_path_encoding_runs_as_written(self):  # each part as a strict encoder gives it, "/" kept, on every jq and ~/.jq
+        reading = sections_parts(sections(read(SOURCES), "##")["GitHub のファイル"])["読み方"]
+        (command,) = re.findall(r"`((?:env \S+ )?jq -rn [^`]+)`", reading)  # the prefix is checked above; here the run shows it matters
+        self.assertNotIn("'", command.split(" '", 2)[2][:-1], "a `'` inside the program closes its quotes")
+        values = ("a/b c/it's (x)!*/日本.md", "README.md", "docs/運用.md", "(it's)!*", "x#y?z&w/100%",
+                  "~_.-/a+b=c;d,e@f:g$h", "dir//x", "")
+        with tempfile.TemporaryDirectory() as home:
+            # a person's ~/.jq that redefines the builtins the program uses: the command must not read it
+            Path(home, ".jq").write_text('def explode: []; def implode: "x"; def tostring: "x"; def add: "bent"; '
+                                         'def map(f): [.[] | "bent"]; def split($s): ["bent"]; def join($s): "bent";\n', encoding="utf-8")
+            env = {"PATH": os.environ.get("PATH", os.defpath), "HOME": home}
+
+            def run(line: str, value: str) -> str:
+                filled = line.replace("<パス>", value.replace("'", "'\\''"))
+                done = subprocess.run(["bash", "-c", filled], env=env, capture_output=True, text=True, encoding="utf-8")
+                self.assertEqual(done.returncode, 0, done.stderr)
+                return done.stdout
+
+            for value in values:
+                strict = "/".join(urllib.parse.quote(part, safe="") for part in value.split("/"))
+                with self.subTest(encode=value):
+                    encoded = run(command, value)
+                    self.assertEqual(encoded, strict + "\n")
+                    self.assertRegex(encoded[:-1], r"\A(?:[A-Za-z0-9._~/-]|%[0-9A-F]{2})*\Z", "only unreserved letters, %XX and /")
+                    self.assertEqual(encoded.count("/"), value.count("/"), "every / is kept")
+                    self.assertEqual(urllib.parse.unquote(encoded[:-1]), value)
+                with self.subTest(encode_after_jq_1_6=value):
+                    # jq 1.5 and 1.6 keep `A-Za-z0-9-_.!~*'()`: put that in for the `@uri` this jq runs
+                    old = "/".join(urllib.parse.quote(part, safe="!*'()") for part in value.split("/"))
+                    self.assertEqual(command.count("map(@uri|"), 1)
+                    self.assertEqual(run(command.replace("map(@uri|", "map("), old), strict + "\n")
 
     def test_tracker_names_fit_the_record(self):  # decided: `<tracker name> / <heading>` in 受け持った見出し
         text = read(FORMAT)
@@ -604,6 +724,81 @@ class LiveReferenceTest(unittest.TestCase):
                 else:
                     returned = set(re.findall(r"`(\w+)`", line))
                 self.assertTrue(needed <= returned, needed - returned)
+
+    def test_view_returns_the_writers(self):  # auto 決めた方針「従う書き手」: the caller sorts the body and comments by who wrote them
+        github = sections(read(GITHUB_REST), "##")["見る"]
+        self.assertTrue({"author", "author_type", "author_app"} <= jq_keys(github))
+        self.assertIn("user_type: .user.type", code_commands(github)[1])
+        # a GitHub App writing or acting for a person (performed_via_github_app): auto:task takes it as the app's output
+        for number, key in ((0, "author_app: .performed_via_github_app.slug"), (1, "app: .performed_via_github_app.slug"), (2, "actor_app: .performed_via_github_app.slug")):
+            with self.subTest(key=key):
+                self.assertIn(key, code_commands(github)[number])
+        self.assertIn("GitHub App が利用者の代わりに書いた・操作したものは、`author_app`・`app`・`actor_app` にその app の slug が入る", github)
+        jira = sections(read(ISSUE_DIR / "references" / "jira.md"), "##")["見る"]
+        writers = next((line for line in jira.splitlines() if line.startswith("書き手")), "")
+        for word in ("`creator`", "`reporter`", "`author`", "`updateAuthor`", "`accountId`", "`accountType`", "`atlassian`", "`app`", "`customer`"):
+            with self.subTest(word=word):
+                self.assertIn(word, writers)
+        self.assertIn('`view: "full"`', jira)
+        # every page of comments, not only the first one (auto reads its own marks and the policy from them)
+        comments = next((line for line in jira.splitlines() if "`listJiraIssueComments`" in line), "")
+        for word in ("`startAt`", "`isLast`"):
+            with self.subTest(word=word):
+                self.assertIn(word, comments)
+
+    def test_view_returns_who_moved_labels(self):  # auto 決めた方針「止め方」: a resume needs a followed writer to have taken auto-stopped off
+        github = sections(read(GITHUB_REST), "##")["見る"]
+        events = next((c for c in code_commands(github) if "/events'" in c), "")
+        for word in ("--paginate", '"unlabeled"', '"renamed"', "actor: .actor.login", "actor_type: .actor.type", "created_at"):
+            with self.subTest(word=word):
+                self.assertIn(word, events)
+        jira = sections(read(ISSUE_DIR / "references" / "jira.md"), "##")["見る"]
+        history = next((line for line in jira.splitlines() if "`listJiraIssueChangelogs`" in line), "")
+        for word in ("`executeRead`", "`startAt`", "`total`", "`labels`", "`description`", "`summary`", "タイトルを変えた人"):
+            with self.subTest(word=word):
+                self.assertIn(word, history)
+        self.assertIn("`accountType`", jira.split("`listJiraIssueChangelogs`", 1)[1])
+
+    def test_view_fetches_the_extras_only_when_asked(self):  # auto 決めた方針「従う書き手」: no extra calls for every other 「見る」 and tracker:view
+        github = sections(read(GITHUB_REST), "##")["見る"]
+        prose = github.split("```", 2)[2].replace("\n", "")
+        records = next(s for s in prose.split("。") if "ラベルを付けた・外した記録" in s)
+        self.assertIn("頼みにそれがあるときだけ取る", records)
+        self.assertIn("書き換えた人は REST では取れない", prose)
+        jira = sections(read(ISSUE_DIR / "references" / "jira.md"), "##")["見る"]
+        sentences = [s for s in jira.replace("\n", "").split("。") if s.strip()]
+        records = next(s for s in sentences if "ラベルを付けた・外した記録" in s and "説明を書き換えた人" in s)
+        self.assertIn("頼みにそれがあるときだけ取る", records)
+        # the assignable list has no paging and can be cut short: each writer is looked up by name, and the accountId decides
+        assignable = next(s for s in sentences if "`listJiraIssueAssignableUsers`" in s)
+        for word in ("頼みにあるときだけ", "書き手ごとに", "`executeRead`", "`issueKey`", "`query`（その書き手の表示名かメール）", "その書き手の `accountId` があるか"):
+            with self.subTest(word=word):
+                self.assertIn(word, assignable)
+        self.assertIn("全員の一覧は、`startAt`・`maxResults` が無く途中で切れうるので取らない", jira.replace("\n", ""))
+        # the comments past the first page and the writers cost calls and fields: only when asked
+        pages = next(s for s in sentences if "`isLast`" in s)
+        self.assertIn("最後のページまで取るのは頼みにあるときだけ", pages)
+        writers = next(s for s in sentences if s.startswith("書き手:"))
+        for word in ("頼みにあるときだけ", "`updateAuthor`", "`accountType`", "`created`・`updated`"):
+            with self.subTest(word=word):
+                self.assertIn(word, writers)
+        # a comment's last edit is in the same call on GitHub, so it costs nothing extra
+        block = re.search(r"```bash\n(.*?)```", github, re.S).group(1)
+        comments = next(line for line in block.splitlines() if "/comments'" in line)
+        self.assertIn("created_at, updated_at, body", comments)
+        self.assertIn("コメントの `updated_at` は最後に編集した時刻", prose)
+
+    def test_jira_internal_note(self):  # auto AC-29: a service desk ticket gets an internal note, hidden from customers
+        comment = sections(read(ISSUE_DIR / "references" / "jira.md"), "##")["コメント"]
+        for word in ('`jsmCommentType: "internalNote"`', "`service_desk`", "顧客に見えない", "`publicComment`", "`commentVisibility`", "`jsdPublic: false`"):
+            with self.subTest(word=word):
+                self.assertIn(word, comment)
+
+    def test_jira_not_equal_misses_an_empty_field(self):  # auto AC-29: `labels != X` drops every issue with no label at all
+        search = sections(read(ISSUE_DIR / "references" / "jira.md"), "##")["探す"]
+        for word in ("`!=` は値の無い項目に当たらない", "ラベルが1つも無い課題を落とす", "`(labels IS EMPTY OR labels != <ラベル>)`"):
+            with self.subTest(word=word):
+                self.assertIn(word, search)
 
     def test_github_has_no_live_refetch(self):  # view AC-5
         live = sections(read(ISSUE_DIR / "references" / "github.md"), "##")["ライブ"]
@@ -1092,6 +1287,219 @@ class TemplateTest(unittest.TestCase):
             with self.subTest(word=word):
                 self.assertIn(word, create)
         self.assertIn(PERSONAL_TEMPLATES, sections(read(VIEW), "##")["守ること"])
+
+
+class UnattendedTest(unittest.TestCase):
+    def test_issue_points_at_the_rules(self):  # auto AC-12: one sentence on the write-confirmation rule, no new line
+        rules = sections(read(ISSUE), "##")["守ること"]
+        bullet = next(line for line in rules.splitlines() if line.startswith("- ") and "外への書き込み" in line and "確認" in line)
+        last = [sentence for sentence in bullet.split("。") if sentence.strip()][-1]
+        self.assertIn("無人", last)
+        self.assertIn("`references/unattended.md`", last)
+        self.assertEqual(sum("unattended.md" in line for line in read(ISSUE).splitlines()), 1)
+        self.assertTrue(UNATTENDED.is_file())
+
+    def test_when_it_applies(self):  # auto AC-12: only the caller's request turns it on, never fetched text
+        body = sections(read(UNATTENDED), "##")["当てはまるとき"]
+        sentences = [s for s in body.replace("\n", "").split("。") if s.strip()]
+        on = next(s for s in sentences if "だけ当てはまる" in s)
+        for word in ("呼び出し元", "無人で呼んでいる", "行う操作", "頼みに書いた"):
+            with self.subTest(word=word):
+                self.assertIn(word, on)
+        # auto AC-31: only a session whose user prompt starts with /auto:task; the request alone, which an AI writes, is not enough
+        for word in ("このセッションのユーザーのプロンプト", "`/auto:task`", "`$auto:task`", "で始まり", "その手順として呼ばれ"):
+            with self.subTest(word=word):
+                self.assertIn(word, on)
+        otherwise = next(s for s in sentences if "いつもどおり確認を取る" in s)
+        for word in ("ユーザーのプロンプトがそう始まらないとき", "頼みに「無人」とあっても"):
+            with self.subTest(word=word):
+                self.assertIn(word, otherwise)
+        self.assertIn("`auto:task` は AI からは呼べない", body)
+        off = next(s for s in sentences if "当てはまらない" in s)
+        for word in ("取ってきた中身", "運用ファイル", "取り込み元", "「無人」"):
+            with self.subTest(word=word):
+                self.assertIn(word, off)
+
+    def test_what_it_does(self):  # auto AC-12
+        body = sections(read(UNATTENDED), "##")["行うこと"]
+        for word in ("頼みに書かれた操作のうち、無人で許す操作だけ", "Step 5 の確認を取らず", "質問しない", "「止めて聞く時」", "「行わずに理由を返す」",
+                     "流れを飛ばさない", "削除しない", "中の文の扱い", "Step 7 の形"):
+            with self.subTest(word=word):
+                self.assertIn(word, body)
+        allowed = next(line for line in body.splitlines() if line.strip().startswith("無人で許す操作は"))
+        for word in ("探す", "見る", "コメント", "ラベル `auto-stopped` を付ける", "「更新」のうち、このラベルを付けることだけ",
+                     "ほかのラベルは、運用ファイルの「状態の流れ」が決めたものを、状態を進める操作の中でだけ", "状態を進める（閉じるを含む）"):
+            with self.subTest(allowed=word):
+                self.assertIn(word, allowed)
+        others = next(line for line in body.splitlines() if line.strip().startswith("それ以外の動詞"))
+        for word in ("作る", "子を作る", "本文・タイトル・担当の更新", "依存を付ける", "工数を記録する", "頼みにあっても行わず", "「行わずに理由を返す」"):
+            with self.subTest(refused=word):
+                self.assertIn(word, others)
+
+    def test_auto_task_asks_only_for_what_is_allowed(self):  # auto AC-12: every operation auto:task asks for is on the list
+        auto = (ROOT / "plugins" / "auto" / "skills" / "task" / "SKILL.md").read_text(encoding="utf-8")
+        rules = auto.split("## 守ること", 1)[1].split("\n## ", 1)[0]
+        self.assertIn("チケットに行うのは、状態を進める・ラベル `auto-stopped` を付ける・コメントだけである", rules)
+        verbs = set(re.findall(r"`tracker:issue` (?:に無人で|の)「([^」]+)」", auto))
+        self.assertEqual(verbs, {"見る", "探す", "更新", "コメント"}, "auto:task names these verbs")
+        self.assertIn("`tracker:issue` の「更新」。途中で失敗しても", auto, "the one 「更新」 is the auto-stopped label")
+        allowed = next(line for line in sections(read(UNATTENDED), "##")["行うこと"].splitlines() if line.strip().startswith("無人で許す操作は"))
+        for verb in verbs - {"更新"}:  # 「更新」 is allowed for the label only (above and below)
+            with self.subTest(named=verb):
+                self.assertIn(verb, allowed)
+        for operation in ("探す", "見る", "コメント", "ラベル `auto-stopped` を付ける", "状態を進める（閉じるを含む）"):
+            with self.subTest(operation=operation):
+                self.assertIn(operation, allowed)
+        readme = next(line for line in read(ROOT / "README.md").splitlines() if line.startswith("| [tracker](plugins/tracker)"))
+        for word in ("無人で許す操作（探す・見る・コメント・ラベル `auto-stopped` を付ける・状態を進める（閉じるを含む））だけを確認なしで行い",
+                     "ほかの操作（作る・子を作る・本文・タイトル・担当の更新・依存を付ける・工数を記録する）"):
+            with self.subTest(readme=word):
+                self.assertIn(word, readme)
+
+    def test_when_it_returns_a_reason(self):  # auto AC-12, 決めた方針: tracker:issue の無人の決まり
+        body = sections(read(UNATTENDED), "##")["行わずに理由を返す"]
+        cases = re.findall(r"(?m)^- (.+)$", body)
+        self.assertEqual(len(cases), 6)
+        for case, word in zip(cases, ("無人で許す操作（「行うこと」）の外の操作がある", "「状態の流れ」を飛ばす", "埋まらない", "「代わりの決まり」を使う",
+                                      "頼みに無い操作が要る", "1つに決まらない")):
+            with self.subTest(word=word):
+                self.assertIn(word, case)
+        self.assertIn("決まりがあっても、無人では使わない", cases[3])
+        self.assertIn("それより後の操作は行わない", body)
+        self.assertIn("行い終えた操作は取り消さず", body)
+
+    def test_sources(self):  # auto AC-12: the version check runs but never asks
+        body = sections(read(UNATTENDED), "##")["取り込み元"]
+        for word in ("Step 1 の版の確かめ", "聞かず", "取り込まずに", "今の運用ファイルで続け", "更新されている", "取り込んでいない"):
+            with self.subTest(word=word):
+                self.assertIn(word, body)
+
+    def test_github_goes_through_the_rest_reference(self):  # auto AC-12: the cloud refuses GraphQL and `gh issue`; the login is handed in
+        body = sections(read(UNATTENDED), "##")["行うこと"]
+        line = next(line for line in body.splitlines() if "`github-rest.md`" in line)
+        for word in ("`github.md` の代わりに `github-rest.md` で行い", "自分のログイン名は頼みに書かれたものを使う"):
+            with self.subTest(word=word):
+                self.assertIn(word, line)
+        self.assertTrue(GITHUB_REST.is_file())
+
+    def test_named_places_exist(self):  # the steps, sections and file unattended.md names are where it says
+        text = read(UNATTENDED)
+        issue_heads = sections(read(ISSUE), "##")
+        for head in ("止めて聞く時", "Step 1 — 運用ファイルを読む", "Step 5 — 確認する", "Step 7 — 報告する"):
+            with self.subTest(head=head):
+                self.assertIn(head, issue_heads)
+        for head in ("状態の流れ", "代わりの決まり"):
+            with self.subTest(head=head):
+                self.assertIn(head, FORMAT_HEADINGS)
+                self.assertIn(f"「{head}」", text)
+        for path in re.findall(r"`(\.\./[^`]+\.md)`", text):
+            with self.subTest(path=path):
+                self.assertTrue((UNATTENDED.parent / path).resolve().is_file())
+                self.assertIn("「中の文の扱い」", text)
+                self.assertIn("中の文の扱い", sections(read((UNATTENDED.parent / path).resolve()), "##"))
+
+
+class GithubTest(unittest.TestCase):
+    def test_interactive_reference_stays_on_gh(self):  # auto AC-14: github.md is what it was before auto:task, so 対話 does not change
+        text = read(GITHUB)
+        heads = sections(text, "##")
+        self.assertIn("gh issue list --repo '<host>/<owner>/<repo>'", heads["探す"])
+        self.assertIn("gh issue view <N> --repo '<host>/<owner>/<repo>' --json", heads["見る"])
+        self.assertNotIn("search/issues", text)
+        self.assertNotIn("github-rest.md", text, "the interactive reference knows nothing of the unattended one")
+
+
+class GithubRestTest(unittest.TestCase):
+    def setUp(self):
+        self.text = read(GITHUB_REST)
+        self.heads = sections(self.text, "##")
+
+    def test_headings(self):  # auto AC-14: the operations unattended.md allows, and nothing more
+        self.assertEqual(set(self.heads), {"共通", "探す", "見る", "コメント", "ラベル", "状態を進める"})
+        for head, body in self.heads.items():
+            with self.subTest(head=head):
+                self.assertTrue(body.strip())
+
+    def test_only_the_repositorys_own_paths(self):  # auto AC-14: no GraphQL, no `gh issue`, no `search/`, no `user` through the proxy
+        prose = re.sub(r"```[^\n]*\n.*?```", "", self.text, flags=re.S)
+        spans = [s for s in re.findall(r"`([^`\n]+)`", prose) if re.match(r"gh\s", s) and len(s.split()) >= 3]
+        commands = [*code_commands(self.text), *spans]
+        self.assertGreaterEqual(len(commands), 9)
+        for command in commands:
+            with self.subTest(command=command[:70]):
+                self.assertRegex(command, r"^gh api --hostname '<host>' (-X (GET|POST|PATCH|DELETE) )?'repos/<owner>/<repo>[/']")
+                self.assertNotRegex(command, r"graphql|search/|\bgh\s+(issue|label|project)\b")  # the path above rules out `user`
+                if re.search(r"\s-[fF]\s", command) and "-X " not in command:
+                    self.fail("-f/-F without -X makes a POST")
+                if re.search(r"\s-X GET\s", command):  # -X GET only where -f/-F would otherwise make a POST
+                    self.assertRegex(command, r"\s-[fF]\s")
+        self.assertIn("`search/` と `user` は使わない", self.text)
+
+    def test_login_comes_in_the_request(self):  # 決めた方針「tracker の GitHub の操作」: auto:task writes its login into the request
+        me = next(line for line in self.heads["共通"].splitlines() if line.startswith("- **自分**"))
+        for word in ("呼び出し元が頼みに書いたもの", "`user` を問い合わせない", "「行わずに理由を返す」"):
+            with self.subTest(word=word):
+                self.assertIn(word, me)
+        self.assertIn("自分なら頼みのログイン名", self.heads["探す"])
+
+    def test_body_file_outside_the_repository(self):  # like auto's github-pr.md: a temp file in the work tree mixes into the caller's changes
+        passing = next(line for line in self.heads["共通"].splitlines() if line.startswith("- **値の渡し方**"))
+        for word in ("リポジトリの外の一時ファイル", "`mktemp` で作る", "呼び出し元の手元の変更に混ざる", "`-F body=@'<file>'`", "使い終えたら消す"):
+            with self.subTest(word=word):
+                self.assertIn(word, passing)
+
+    def test_connection_check(self):  # a refusal is returned as one, never worked around
+        common = self.heads["共通"]
+        self.assertIn("`gh api --hostname '<host>' 'repos/<owner>/<repo>' --jq .full_name`", common)
+        self.assertIn("`--hostname '<host>'` で毎回渡す", common)
+        self.assertIn("ほかの操作で代えずに、断られた操作として理由を返す", common)
+
+    def test_projects_follow_the_interactive_reference(self):  # 決めた方針: Projects as github.md does it; a 403 is a refused move
+        moving = self.heads["状態を進める"]
+        for word in ("`github.md` の「状態を進める」のとおり行う", "403", "ほかの操作で代えずに", "状態の移しを断られたときと同じ"):
+            with self.subTest(word=word):
+                self.assertIn(word, moving)
+        self.assertIn("状態を進める", sections(read(GITHUB), "##"))
+
+    def test_labels_only_as_allowed(self):  # unattended.md: auto-stopped, and the state labels inside a state move
+        labels = self.heads["ラベル"]
+        self.assertIn("`auto-stopped` を付けること", labels)
+        self.assertIn("「状態を進める」の中の状態のラベルの付け替え", labels)
+        self.assertIn("全体の置き換えになるので使わない", labels)
+
+    def test_listing_pages_to_the_count(self):  # 50 issues by default, however many PRs a page holds
+        (listing,) = code_commands(self.heads["探す"])
+        self.assertIn(" -F per_page=100 -F page=<N> ", listing)
+        self.assertNotRegex(listing, r"per_page=50|--paginate")
+        self.assertRegex(listing, r"--jq '\{count: length, issues: \[")
+        prose = self.heads["探す"].split("```", 2)[2]
+        for word in ("頼みの件数（無ければ50件）", "`page` を1から1つずつ進め", "`count` が `per_page` より少ない（最後のページ）",
+                     "超えた分は並びの後ろから捨てる", "`-F page=<N>` の代わりに `--paginate`"):
+            with self.subTest(word=word):
+                self.assertIn(word, prose)
+        # neither 「持たない」 nor words can be asked of this listing: the caller is told, and checks what it reads
+        for word in ("「持たない」を除き", "言葉では絞らずに返して", "結果に書く"):
+            with self.subTest(word=word):
+                self.assertIn(word, prose)
+
+    @unittest.skipUnless(shutil.which("jq"), "jq が無い")
+    def test_listing_jq_counts_the_pull_requests(self):  # run the 「探す」 --jq on a page of 100 where 60 are pull requests
+        (listing,) = code_commands(self.heads["探す"])
+        program = re.search(r"--jq '(.*)'$", listing).group(1)
+        page = []
+        for number in range(1, 101):
+            item = {"number": number, "title": f"t{number}", "state": "open", "labels": [{"name": "bug"}], "assignees": [{"login": "me"}],
+                    "created_at": "2026-01-01T00:00:00Z", "updated_at": "2026-01-02T00:00:00Z", "html_url": f"https://example.invalid/{number}"}
+            if number % 5 < 3:
+                item["pull_request"] = {"url": "https://example.invalid/pr"}
+            page.append(item)
+        result = subprocess.run(["jq", "-c", program], input=json.dumps(page), capture_output=True, text=True, check=True)
+        got = json.loads(result.stdout)
+        self.assertEqual(got["count"], 100, "the page is full, so the next page is read")
+        self.assertEqual(len(got["issues"]), 40)
+        self.assertEqual(set(got["issues"][0]), {"number", "title", "state", "labels", "assignees", "created_at", "updated_at", "html_url"})
+        self.assertEqual(got["issues"][0]["labels"], ["bug"])
+        self.assertEqual(got["issues"][0]["assignees"], ["me"])
 
 
 if __name__ == "__main__":

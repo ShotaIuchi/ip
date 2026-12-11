@@ -1,0 +1,3 @@
+# Codex: AI が会話の中から勝手に呼ばない（SKILL.md の disable-model-invocation: true と同じ。$<plugin>:<skill> で呼べば動く）
+policy:
+  allow_implicit_invocation: false
