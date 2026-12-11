@@ -6,7 +6,9 @@ script that runs them, the arguments, the ways of sending a notice, the account 
 Elsewhere: the commands run in test_auto_commands.py (AC-4 and AC-15 SettingsTest, AC-6 and AC-16 NotifyTest, AC-11 SetupWriteTest), each rule
 is defined once in test_auto_consistency.py (AC-2, AC-13), and auto:task's line limits, settings.md and notify.md included,
 in test_auto_skill.py (AC-13).
-SetupChoicesTest checks how auto:setup asks, from docs/specs/2026-12-11-setup-choices.md ("setup-choices AC-1 … AC-9").
+SetupChoicesTest checks how auto:setup asks, from docs/specs/2026-12-11-setup-choices.md ("setup-choices AC-1 … AC-9"), as
+docs/specs/2026-12-11-setup-slack-flow.md changed it; SlackFlowTest checks that spec's Slack questions, its one final confirmation
+and the test notice ("slack-flow AC-1 … AC-9").
 """
 
 from __future__ import annotations
@@ -88,7 +90,7 @@ class SetupSkillTest(unittest.TestCase):
                                            "`fingerprint` があれば `exists`、無ければ `new` と同じに扱う"))
         self.assertIn("**書く場所**: <`files` の書く段の `path`>（新しく作る | 更新する）<`redirected` なら: 実際に書く先は <`real`>>", code_blocks(setup_step(5))[0])
         # a group the errors leave undecided is not shown as a variable that is there (`unusable` names it)
-        self.assertIn("Webhook の環境変数: <ある | 無い | 確かめられない（組が決まらない）>", code_blocks(setup_step(5))[0])
+        self.assertIn("Webhook の環境変数: <ある | 無い | 確かめられない（組が決まらない） | 対象外>", code_blocks(setup_step(5))[0])
         assert_words(self, labeled(setup_step(4), "Webhook の環境変数"), ("設定の誤りで組が決まらない（`unusable` がその理由）なら、確かめられないと伝える（`ある` とは見せない）",))
         self.assertIn("組が使えた（`unusable` が `null` で、notify.md の「使えるかの確かめ」が通った", setup_step(6))
         # what was written is read back by the same script before the values are shown
@@ -96,7 +98,7 @@ class SetupSkillTest(unittest.TestCase):
                                            "`errors` に書いた段の設定ファイルの誤りが無いことを確かめる", "その出力で、次を伝える"))
         assert_words(self, setup_step(2), ("settings.md の「値の確かめ」", "今の値と出どころを表で見せる", "`errors` と伏せた行を見せ"))
         asked = setup_step(3)
-        assert_words(self, asked, ("`notify`", "`none`", "`webhook`", "`slack:me`", "`slack:<チャンネル>`", "`slack-webhook-env`",
+        assert_words(self, asked, ("`notify`", "`none`", "`webhook`", "`slack:me`", "`slack:#<チャンネル名>`", "`slack-webhook-env`",
                                    "`slack-workspace`", "`reviewers`", "`github-account`",
                                    # 決めた方針「通知の組」: written together, at one tier
                                    "`notify` と組の値（settings.md の「通知の組」）は、書く段にまとめて書く",
@@ -120,14 +122,14 @@ class SetupSkillTest(unittest.TestCase):
                                                                 "PC 全体の段では", "確かめず、そう伝える"))
         assert_words(self, labeled(checks, "設定の形"), ("スクリプトに `--draft <pc | repo> '<下書きのファイル>'`", "`errors` が無い（settings.md の「値の確かめ」）",
                                                      "出た `values` が、書いた後に効く値になる"))
-        self.assertIn("`この内容で書きますか？` を「選択式の質問」で聞く", setup_step(5))  # setup-choices AC-7: asked after the draft, not in it
+        self.assertIn("`この内容で書きますか？` を「選択式の質問」で1回だけ聞く", setup_step(5))  # setup-choices AC-7: asked after the draft, not in it
         self.assertNotIn("この内容で書きますか？", code_blocks(setup_step(5))[0])
         # a draft changed after it was shown goes through the checks again before it is shown again
         assert_words(self, setup_step(5), ("直した下書きで Step 4 からやり直し", "確かめた結果と一緒にもう一度見せる"))
         self.assertNotIn("直して、もう一度見せる", setup_step(5))
         assert_words(self, setup_step(6), ("試しの通知を送るかを「選択式の質問」で聞く", "`送る` を選んだときだけ", "notify.md の「送り方」", "`送らない` を選んだか、答えが無ければ送らない",
                                            # the test notice goes out only when the Step 4 checks found the group usable
-                                           "Step 4 の確かめで組が使えた（`unusable` が `null` で、notify.md の「使えるかの確かめ」が通った。送るときのプロフィールの扱いもそのとおり）ときだけ"))
+                                           "Step 4 の確かめで組が使えた（`unusable` が `null` で、notify.md の「使えるかの確かめ」が通った。送るときのプロフィールの扱いもそのとおり）うえで"))
         self.assertNotIn("読み直さない", setup_step(6), "notify.md's 「使えるかの確かめ」 says it, once")
         # Step 4 does notify.md's check, by its name; every run of the script reads the exit code as settings.md says
         assert_words(self, setup_step(4), ("notify.md の「使えるかの確かめ」を行う",))
@@ -219,8 +221,9 @@ class SetupChoicesTest(unittest.TestCase):
         assert_words(self, tool, ("実行環境の選択式の質問のツール（Claude Code では AskUserQuestion）で聞く",
                                   "ツールの無い環境では、同じ問いを文章で、番号付きの案として出す",
                                   # every question the person chooses, the checks' questions included
-                                  "Step 1 の書く段", "`redirected` のときに書くか", "PC 全体に書くか", "`cased` の名前を直すか", "Step 3 の項目",
-                                  "Step 4 の組織名が違えば直すか", "確かめられなかったものも書くか", "Step 5 の書くか", "Step 6 の試しの通知を送るか"))
+                                  "Step 1 の書く段", "`redirected` のときに書くか", "PC 全体に書くか", "`cased` の名前を直すか",
+                                  "Step 3 の項目（ワークスペース・チャンネルも）", "Step 5 の最終確認", "Step 6 の試しの通知を送るか"))
+        self.assertNotIn("Step 4", tool, "slack-flow AC-5: the checks ask nothing; Step 5 shows what they found")
         self.assertNotIn("Codex", self.ASKING, "no other environment's tool is named: not checked")
         # each of those steps asks through the one rule, with its choices
         step1 = setup_step(1)
@@ -229,10 +232,7 @@ class SetupChoicesTest(unittest.TestCase):
         assert_words(self, cannot, ("「選択式の質問」", "`書く`", "`書かない`"))
         cased = step1.split("`cased` なら", 1)[1].split("```", 1)[0]
         assert_words(self, cased, ("「選択式の質問」", "`直す`", "`直さない`"))
-        checks = setup_step(4)
-        assert_words(self, labeled(checks, "Slack の組織名"), ("違えば直すかを「選択式の質問」で聞く", "`直す`", "`直さない`"))
-        unchecked = next(line for line in checks.splitlines() if "確かめられなかったものも" in line)
-        assert_words(self, unchecked, ("「選択式の質問」", "`書く`", "`やめる`"))
+        self.assertNotIn("「選択式の質問」", setup_step(4), "slack-flow AC-5: the checks are shown in Step 5's one confirmation")
         for number in (3, 5, 6):
             with self.subTest(step=number):
                 self.assertIn("「選択式の質問」", setup_step(number))
@@ -242,15 +242,13 @@ class SetupChoicesTest(unittest.TestCase):
                                                            # Claude Code's AskUserQuestion: what does not fit goes through its free input
                                                            "1回の呼び出しで問いは4つまで、案は2〜4つ", "ツールの自由入力（Claude Code の `Other`）で受けてよい"))
         free = labeled(self.ASKING, "自由に書く値")
-        assert_words(self, free, ("環境変数の名前・ログイン名・チャンネル・ワークスペース・ほかの項目の値", "候補を案に並べ", "ツールの自由入力でも受ける", "推測で作らない"))
+        # slack-flow: the workspace is chosen, never typed; a channel is typed only as a name from the list (「一覧を読めないとき」: never without it)
+        assert_words(self, free, ("環境変数の名前・ログイン名・ほかの項目の値", "候補を案に並べ", "ツールの自由入力でも受ける", "推測で作らない"))
         first = self.asked(1)
-        # the way is asked in two steps: four choices first, the connector's address in 2
-        way = first["通知の送り方"]
-        choices = way.split("案は", 1)[1].split("コネクタの宛先は", 1)[0]
-        self.assertEqual(re.findall(r"(?<![（])`(Webhook|コネクタ|送らない|書かない)`", choices), ["Webhook", "コネクタ", "送らない", "書かない"])
-        self.assertIn("コネクタの宛先は 2 で聞く", way)
-        connector = self.asked(2)["コネクタ"]
-        assert_words(self, connector, ("`自分宛ての DM`", "`チャンネル`"))
+        # the way and then, in 2, the workspace and the channel (slack-flow AC-1 … AC-3 check them)
+        self.assertIn("2 のワークスペースで決まる", first["通知の送り方"])
+        connector = self.asked(2)["コネクタのワークスペース"]
+        assert_words(self, connector, ("`自分宛ての DM`", "`一覧から選ぶ`"))
         # reviewers: the value now and not writing it, nothing guessed
         reviewers = first["レビューを頼む人"]
         assert_words(self, reviewers, ("今の値", "`書かない`", "自由入力", "推測して並べない"))
@@ -263,11 +261,14 @@ class SetupChoicesTest(unittest.TestCase):
         self.assertEqual(list(items), ["送り方とアカウント・レビュアー", "送り方に合わせた問い", "選ばれた項目の値"])
         assert_words(self, items["送り方とアカウント・レビュアー"], ("`notify`", "`reviewers`", "`github-account`"))
         second = items["送り方に合わせた問い"]
-        assert_words(self, second, ("1 の送り方で変え", "「ほかに変える項目」と一緒に聞く"))
+        assert_words(self, second, ("1 の送り方で変え", "聞き終えてから「ほかに変える項目」を聞く"))
+        self.assertNotIn("「ほかに変える項目」と一緒に聞く", second, "the other items are not asked in between the Slack questions")
         by_way = self.asked(2)
         self.assertIn("`slack-webhook-env`", by_way["Webhook"])
-        self.assertIn("`slack-workspace`", by_way["コネクタ"])
-        self.assertIn("送る先のチャンネル", by_way["`チャンネル`"])
+        self.assertIn("`Organization Name`", by_way["ワークスペース"])
+        self.assertIn("`slack-workspace`", by_way["コネクタのワークスペース"])
+        self.assertIn("チャンネルを聞く", by_way["コネクタのワークスペース"])
+        self.assertEqual(list(by_way)[:3], ["ワークスペース", "コネクタのワークスペース", "Webhook"], "the workspace first, then what it chose")
         self.assertIn("「ほかに変える項目」で選ばれた項目だけ", items["選ばれた項目の値"])
         for item in ("`slack-webhook-env`", "`slack-workspace`", "`pick`"):  # nothing of a later question is asked in the first
             with self.subTest(item=item):
@@ -295,12 +296,12 @@ class SetupChoicesTest(unittest.TestCase):
     def test_not_written_only_outside_the_group(self):  # 決めた方針「案の並べ方」: a group cut in two is an error that cannot be chosen
         rule = labeled(self.ASKING, "書かない")
         assert_words(self, rule, ("書く段にその項目の行を置かない", "あれば消して次の段に任せる", "送り方と、組の外の項目の問いにだけ置き",
-                                  "`slack-webhook-env`・`slack-workspace`・チャンネル", "の問いには置かない", "送り方で `書かない` を選ぶ"))
+                                  "ワークスペース・チャンネル・`slack-webhook-env`", "の問いには置かない", "送り方で `書かない` を選ぶ"))
         first = self.asked(1)
         for name in ("通知の送り方", "レビューを頼む人", "動かす GitHub のアカウント"):
             with self.subTest(outside=name):
                 self.assertIn("`書かない`", first[name])
-        for way, bullet in self.asked(2).items():  # the group's values: the env's name, the workspace, the channel
+        for way, bullet in self.asked(2).items():  # the group's values: the workspace, the channel, the env's name
             with self.subTest(group=way):
                 self.assertNotIn("書かない", bullet)
 
@@ -308,16 +309,15 @@ class SetupChoicesTest(unittest.TestCase):
         assert_words(self, labeled(self.ASKING, "推奨"), ("その問いを聞く Step に書く", "設定が正しくなる側を推奨にする", "`直す`", "`redirected`", "`書かない` を推奨"))
         self.assertIn("PC 全体の設定が無ければ PC 全体を、あればこのリポジトリの段を勧める", setup_step(1))
         first, second = self.asked(1), self.asked(2)
-        # 決めた方針「推奨の段による分け方」: Webhook and the logged-in account only for the PC tier with nothing written there
-        assert_words(self, first["通知の送り方"], ("`Webhook`（`webhook`。PC 全体の段で今の値が無いときの推奨", "claude.ai のアカウントに結び付き"))
+        # 決めた方針「推奨の段による分け方」: Slack (then a Webhook) and the logged-in account only for the PC tier with nothing written there
+        assert_words(self, first["通知の送り方"], ("`Slack に送る`（`webhook` か `slack:…`。PC 全体の段で今の値が無いときの推奨",))
         assert_words(self, first["レビューを頼む人"], ("推奨は今の値、無ければ `書かない`",))
         assert_words(self, first["動かす GitHub のアカウント"], ("`gh api user` のログイン名を候補の案にする（PC 全体の段で今の値が無いときの推奨）",))
         # 決めた方針「問いの細かい決まり」(5): the name now comes first, the example name only when there is none
         assert_words(self, second["Webhook"], ("推奨の案は今の値、無ければ `SLACK_WEBHOOK_PERSONAL`",))
-        assert_words(self, second["コネクタ"], ("`Organization Name`", "（推奨）"))
-        # 決めた方針「コネクタの宛先の推奨」: the address now, else a channel (a DM to oneself did not ring)
-        assert_words(self, second["コネクタ"], ("推奨は今の値、無ければ `チャンネル`",))
-        self.assertNotIn("無ければ `自分宛ての DM`", second["コネクタ"])
+        # slack-flow 決めた方針「チャンネルの推奨」: the value now (the DM too), else one from the list (a DM to oneself did not ring)
+        assert_words(self, second["コネクタのワークスペース"], ("推奨は今の値（今の値のチャンネルか、今の値が `slack:me` なら `自分宛ての DM`）、無ければ `一覧から選ぶ`",))
+        self.assertNotIn("無ければ `自分宛ての DM`", second["コネクタのワークスペース"])
         # 決めた方針「問いの細かい決まり」(6): each other item's value has its choices and its recommended one
         values = self.items(setup_step(3))["選ばれた項目の値"]
         assert_words(self, values, ("推奨は今の値、無ければ `書かない`",))
@@ -325,8 +325,8 @@ class SetupChoicesTest(unittest.TestCase):
         self.assertEqual(re.findall(r"`([^`]+)`", merge), ["squash", "merge", "rebase", "書かない"])
         rest = values.split("`pick`・`max-new`・`trusted-bots` の案は", 1)[1].split("。", 1)[0]
         assert_words(self, rest, ("今の値", "`書かない`", "`別の値を書く`"))
-        self.assertIn("`直す`（推奨）", labeled(setup_step(4), "Slack の組織名"))
-        self.assertIn("`書く`（推奨）", setup_step(5))
+        # the one confirmation recommends fixing what would stop auto:task (a workspace that differs, an error in the settings)
+        assert_words(self, setup_step(5), ("`書く`（推奨）", "組織名が `違う` か「設定の形」に `errors` があれば", "`直す` を推奨にする"))
         self.assertIn("`送る`（推奨", setup_step(6))
         self.assertIn("`無い`（推奨）", labeled(setup_step(3), "ほかに変える項目"))
 
@@ -352,25 +352,24 @@ class SetupChoicesTest(unittest.TestCase):
     def test_the_same_webhook_name(self):  # 決めた方針「推奨の段による分け方」: the repository tier is not steered to another tier's Webhook
         webhook = self.asked(2)["Webhook"]
         default = webhook.find("無ければ `SLACK_WEBHOOK_PERSONAL`")
-        same = webhook.find("ただしリポジトリごとの段で今の値が無く、ほかの段がその名前を使っていれば")
+        same = webhook.find("ただしリポジトリごとの段では、ほかの段が使っている名前")
         self.assertNotEqual(-1, same)
         self.assertLess(default, same, "an exception to the example name")
         rest = webhook[same:]
-        # the other tiers' names: the script's `unset`, which holds only theirs while the tier has no name
-        assert_words(self, rest, ("Step 1 の出力の `unset` にあれば", "書く段に名前が無いので、ほかの段の名前だけが並ぶ",
-                                  "`別の値を書く` を推奨にし", "問いの文で", "ワークスペースごとに名前を分けるよう伝える"))
+        # the other tiers' names: the script's `unset`, less the tier's own name (slack-flow AC-7 checks they are no choice)
+        assert_words(self, rest, ("Step 1 の出力の `unset` にあり、書く段の今の値でない名前", "問いの文で", "ワークスペースごとに名前を分けるよう伝える"))
 
     def test_free_text_is_checked_for_a_url(self):  # 決めた方針「答えが無い・自由入力の答え」: the value asked in text after `別の値を書く` too
         rule = labeled(self.ASKING, "答えが無い・自由入力の答え")
-        assert_words(self, rule, ("自由入力の答えと、`別の値を書く` の後に文章で聞いた答えは、どちらも使う前に settings.md の「URL らしい値」で確かめ",
+        assert_words(self, rule, ("自由入力の答えと、`別の値を書く`・`一覧から選ぶ` の後に文章で聞いた答えは、どちらも使う前に settings.md の「URL らしい値」で確かめ",
                                   "文章で聞いた答えならその値を聞き直す"))
         free = labeled(self.ASKING, "自由に書く値")
         asked = free.split("`別の値を書く` を選んだら", 1)[1]
         assert_words(self, asked, ("続けて値だけを文章で聞く", "どちらの答えも「答えが無い・自由入力の答え」のとおり確かめる"))
 
-    def test_choosing_the_way_again(self):  # the connector with no workspace: what becomes of the call's other answers
-        connector = self.asked(2)["コネクタ"]
-        assert_words(self, connector, ("`送り方を選び直す`（選んだら、同じ呼び出しのほかの答えは捨てて、1 の送り方だけを聞き直し、2 からやり直す）",))
+    def test_choosing_the_way_again(self):  # a Webhook's name with no choice left: back to the way, then 2 again
+        webhook = self.asked(2)["Webhook"]
+        assert_words(self, webhook, ("`送り方を選び直す`（選んだら、1 の送り方だけを聞き直し、2 からやり直す）",))
 
     def test_no_answer_and_free_input(self):  # 決めた方針「答えが無い・自由入力の答え」: one rule, which the steps point at
         rule = labeled(self.ASKING, "答えが無い・自由入力の答え")
@@ -420,17 +419,21 @@ class SetupChoicesTest(unittest.TestCase):
         self.assertNotIn("候補が2つに満たない", SETUP)
         by_way = self.asked(2)
         # the questions that can have no candidate name their other choice, one of the group's own values
-        assert_words(self, by_way["`チャンネル`"], ("`別の値を書く`（推奨）と、代わりの案の `自分宛ての DM に替える`（`slack:me`）",))
-        assert_words(self, by_way["コネクタ"], ("代わりの案は `送り方を選び直す`",))
+        assert_words(self, by_way["Webhook"], ("外して候補が無ければ、`別の値を書く` と、代わりの案の `送り方を選び直す`", "推奨は `別の値を書く` だが"))
+        assert_words(self, free, ("（Step 3 がほかに足す案があれば、それも置く）",))
+        # the channel always has its DM and the list (or, with no list, the group now and the way again)
+        assert_words(self, by_way["コネクタのワークスペース"], ("`自分宛ての DM`（`slack:me`）・`送り方を選び直す`",))
         assert_words(self, self.asked(1)["レビューを頼む人"], ("`別の値を書く` の案",))
 
     def test_the_calls(self):  # 決めた方針「問いの細かい決まり」(7): the calls as they happen, split past four questions
         assert_words(self, labeled(self.ASKING, "案の並べ方"), ("問いが4つを超えるなら、呼び出しを分ける",))
         intro = setup_step(3).split("\n1. ", 1)[0]
-        order = ["1 の3問", "2 の問いと `ほかに変える項目はありますか？`", "2 の答えで決まる続き", "チャンネル名", "4項目の複数選択", "3 の値"]
+        order = ["1 の3問", "2 の問い（`Slack に送る` ならワークスペース。その問いを省くなら Webhook の名前）", "2 の答えで決まる続き",
+                 "コネクタのワークスペースならチャンネル", "Webhook なら環境変数の名前", "`一覧から選ぶ` ならチャンネル名（文章で）",
+                 "`ほかに変える項目はありますか？`", "4項目の複数選択", "3 の値"]
         places = [intro.find(words) for words in order]
         self.assertNotIn(-1, places, order)
-        self.assertEqual(places, sorted(places), "the multiple choice and the channel come after 2, the values after them")
+        self.assertEqual(places, sorted(places), "the Slack questions one after another, then the other items, the values last")
         assert_words(self, intro, ("問いが4つを超えるなら分ける",))
         self.assertNotIn("それぞれ1回の呼び出し", SETUP)
 
@@ -450,7 +453,7 @@ class SetupChoicesTest(unittest.TestCase):
 
     def test_writing_and_the_test_notice_are_chosen(self):  # setup-choices AC-7
         confirm = setup_step(5)
-        assert_words(self, confirm, ("下書きを本文で見せる", "見せてから、`この内容で書きますか？` を「選択式の質問」で聞く",
+        assert_words(self, confirm, ("下書きを、1回の確認として本文で見せる", "見せてから、`この内容で書きますか？` を「選択式の質問」で1回だけ聞く",
                                      "書くのは `書く` を選んだときだけにする", "`やめる` を選んだか、答えが無ければ", "書かずに止める",
                                      "`直す` を選んだら、直すところを聞き", "直した下書きで Step 4 からやり直し"))
         self.assertEqual(re.findall(r"`(書く|直す|やめる)`", confirm.split("この内容で書きますか？", 1)[1].split("。", 1)[0]), ["書く", "直す", "やめる"])
@@ -458,12 +461,275 @@ class SetupChoicesTest(unittest.TestCase):
         assert_words(self, notice, ("試しの通知を送るかを「選択式の質問」で聞く", "`送る` を選んだときだけ", "`送らない` を選んだか、答えが無ければ送らない"))
         self.assertEqual(re.findall(r"`(送る|送らない)`", notice.split("試しの通知を送るかを", 1)[1].split("。", 1)[0]), ["送る", "送らない"])
 
-    def test_the_version(self):  # setup-choices AC-9
+    def test_the_version(self):  # setup-choices AC-9, slack-flow AC-9
         self.assertLessEqual(len(SETUP.splitlines()), SETUP_LINES)
         for kind in (".claude-plugin", ".codex-plugin"):
             with self.subTest(kind=kind):
-                self.assertEqual(load(AUTO / kind / "plugin.json")["version"], "0.3.0")
-        self.assertRegex(README, r"(?m)^\| \[auto\]\(plugins/auto\) \| 0\.3\.0 \| `task` \|")
+                self.assertEqual(load(AUTO / kind / "plugin.json")["version"], "0.4.0")
+        self.assertRegex(README, r"(?m)^\| \[auto\]\(plugins/auto\) \| 0\.4\.0 \| `task` \|")
+
+
+class SlackFlowTest(unittest.TestCase):
+    """docs/specs/2026-12-11-setup-slack-flow.md: Slack is asked as the person thinks of it (which workspace, which channel), and
+    what will be written is confirmed once."""
+
+    asked = SetupChoicesTest.asked
+    items = staticmethod(SetupChoicesTest.items)
+    bullets = staticmethod(SetupChoicesTest.bullets)
+
+    def test_the_way(self):  # slack-flow AC-1: Slack or not, never Webhook or connector
+        way = self.asked(1)["通知の送り方"]
+        choices = way.split("案は", 1)[1].split("。Webhook かコネクタかは", 1)[0]
+        self.assertEqual(re.findall(r"`(Slack に送る|送らない|書かない|Webhook|コネクタ)`", choices), ["Slack に送る", "送らない", "書かない"])
+        assert_words(self, way, ("Webhook かコネクタかは聞かず", "2 のワークスペースで決まる"))
+        for old in ("`Webhook`（", "`コネクタ`（"):  # no choice of the mechanism anywhere in Step 3
+            with self.subTest(old=old):
+                self.assertNotIn(old, setup_step(3))
+
+    def test_the_workspace(self):  # slack-flow AC-2, 決めた方針「ワークスペースの一覧」「ワークスペースを省くとき」「ワークスペースの推奨」
+        workspace = self.asked(2)["ワークスペース"]
+        assert_words(self, workspace, ("`Slack に送る` なら", "コネクタで自分のプロフィールを読む", "読み方（読み直し）は notify.md の「コネクタ」"))
+        choices = workspace.split("案は、", 1)[1].split("の2つ", 1)[0]
+        assert_words(self, choices, ("その `Organization Name`（ラベルはワークスペースの名前）", "`ほかのワークスペース（Webhook）`"))
+        # the tier's value now, then the PC tier's default (the repository tier's `書かない` is the way's, by the asking's rule)
+        assert_words(self, workspace, ("書く段の今の値が `webhook` なら `ほかのワークスペース（Webhook）`",
+                                       "`slack:…` で `slack-workspace` がその名前と同じならその名前の案",
+                                       "どちらでもなければ `ほかのワークスペース（Webhook）`"))
+        # skipped only when there is one candidate: no connector or no profile; told, and on to the Webhook
+        skip = workspace.split("コネクタが無いかプロフィールを読めなければ", 1)
+        self.assertEqual(len(skip), 2, "the one condition to skip it")
+        assert_words(self, skip[1], ("、候補が1つなので問いを省き、省いたことと理由を本文で伝えて、同じ呼び出しで Webhook の問いを聞く",))
+        self.assertIn("ワークスペースの問いを省いたとき", self.asked(2)["Webhook"])
+        self.assertNotIn("省き", workspace.replace(skip[1], ""), "skipped under no other condition")
+
+    def test_the_channel(self):  # slack-flow AC-3, 決めた方針「チャンネルの選ばせ方」「チャンネルの推奨」「書くチャンネルの形」
+        channel = self.asked(2)["コネクタのワークスペース"]
+        listed = channel.find("本文に番号付きで並べてから、チャンネルを聞く")
+        self.assertNotEqual(-1, listed)
+        before = channel[:listed]
+        assert_words(self, before, ("自分が参加しているチャンネル（公開と非公開。アーカイブ済みは除く）", "最後のページまで読み"))
+        choices = channel.split("案は今の値のチャンネル", 1)[1].split("。", 1)[0]
+        self.assertEqual(re.findall(r"`(自分宛ての DM|一覧から選ぶ|別の値を書く|書かない)`", choices), ["自分宛ての DM", "一覧から選ぶ"])
+        # what is typed after `一覧から選ぶ` is used only when it is in the list; anything else is asked again
+        chosen = channel.split("`一覧から選ぶ` なら、", 1)[1].split("一覧を1回読み直しても読めなければ", 1)[0]
+        assert_words(self, chosen, ("番号かチャンネル名を文章で聞き", "一覧にあるもの", "だけを使う", "無ければ、一覧の中から選ぶよう聞き直す"))
+        # what is written: the list's name and the workspace chosen, not asked
+        assert_words(self, channel, ("一覧から新しく選んだら `slack:#<チャンネル名>`（一覧の名前のまま）、`自分宛ての DM` なら `slack:me`",
+                                     "`slack-workspace` には、聞かずにそのワークスペースの名前を書く"))
+        # a channel not checked is shown so in the one confirmation (「一覧を読めないとき」 checks no name is typed then)
+        self.assertIn("チャンネル: <一覧にある | 一覧に無い | 確かめていない（一覧を読めない・読んでいない） | 対象外（DM・Webhook・送らない）>",
+                      code_blocks(setup_step(5))[0])
+
+    def test_the_webhook(self):  # slack-flow AC-4: the help, then the name; nothing of a workspace written for a Webhook
+        webhook = self.asked(2)["Webhook"]
+        assert_words(self, webhook, ("`ほかのワークスペース（Webhook）` を選んだか、ワークスペースの問いを省いたとき",
+                                     "問いの前の本文で、Slack で Incoming Webhook を作る手順の要点と、「守ること」の「環境変数の入れ方の例」を出す",
+                                     "`notify` は `webhook` にし、`slack-workspace` は聞かず、書く段にあれば行を消す"))
+        self.assertLess(webhook.find("Incoming Webhook を作る"), webhook.find("`slack-webhook-env`）を必ず聞いて"), "the help before the name")
+
+    def test_one_final_confirmation(self):  # slack-flow AC-5, 決めた方針「最終確認」
+        checks, confirm = setup_step(4), setup_step(5)
+        self.assertNotIn("「選択式の質問」", checks, "the checks ask nothing")
+        assert_words(self, checks, ("ここでは聞かず", "確かめられなかったものも含めて Step 5 の最終確認で見せる"))
+        self.assertEqual(confirm.count("「選択式の質問」"), 1, "one question")
+        self.assertNotIn("確かめられなかったものも書くか", SETUP)
+        assert_words(self, confirm, ("1回の確認として本文で見せる", "確かめの後に別の問いで書くかを聞かない"))
+        # the destination in workspace and channel
+        assert_words(self, confirm, ("`slack:<チャンネル>` なら `#<チャンネル>（<ワークスペース>）`（ID なら、一覧で分かれば一覧の名前を添える）", "`slack:me` なら `自分宛ての DM（<ワークスペース>）`",
+                                     "`webhook` なら `Webhook を作ったときのチャンネル（環境変数 <名前>）`"))
+        shown = code_blocks(confirm)[0]
+        places = [shown.find(words) for words in ("**宛先**: ", "**確かめたこと**: ", "**書いた後に効く値**: ", "<下書きの全文、または差分>")]
+        self.assertNotIn(-1, places)
+        self.assertEqual(places, sorted(places))
+        # shown first, asked after it, once
+        self.assertLess(confirm.find("```markdown"), confirm.find("`この内容で書きますか？`"))
+        self.assertEqual(re.findall(r"`(書く|直す|やめる)`", confirm.split("この内容で書きますか？", 1)[1].split("。", 1)[0]), ["書く", "直す", "やめる"])
+
+    def test_no_test_notice_when_unusable(self):  # slack-flow AC-6, Should (1)
+        notice = setup_step(6)
+        # asked only when the Step 4 checks found the group usable; otherwise not asked, the reason and the way to check told
+        assert_words(self, notice, ("聞くのは、Step 4 の確かめで組が使えた（`unusable` が `null` で、notify.md の「使えるかの確かめ」が通った",
+                                    "組が使えなかったか", "なら聞かずに", "送れない理由", "届くかを確かめる手順"))
+        self.assertNotIn("送るのは、Step 4 の確かめで組が使えた", notice, "the condition is on asking, not only on sending")
+
+    def test_other_tiers_names_are_not_choices(self):  # slack-flow AC-7, Should (3)
+        webhook = self.asked(2)["Webhook"]
+        assert_words(self, webhook, ("リポジトリごとの段では、ほかの段が使っている名前（Step 1 の出力の `unset` にあり、書く段の今の値でない名前）を案に置かず",
+                                     "外して候補が無ければ"))
+        self.assertNotIn("推奨にせず", webhook)
+        self.assertNotIn("`別の値を書く` を推奨にし、", webhook, "taken out of the choices, not only from the recommended")
+
+
+    # 決めた方針, decided after the first round (2026-12-11)
+    def test_the_unused_lines_of_the_group_go(self):  # 「送り方を替えたときの前の値」: no line of the other way is left
+        second = self.items(setup_step(3))["送り方に合わせた問い"]
+        group = second.split("`Slack に送る` で組の値が決まったら", 1)
+        self.assertEqual(len(group), 2)
+        assert_words(self, group[1].split("\n", 1)[0], ("組の3項目はどれも Step 4 で変えると言われた項目になり", "選んだ送り方で使うものだけを書いて、使わない行は消す",
+                                                       "Webhook なら `slack-workspace`、コネクタなら `slack-webhook-env`"))
+        by_way = self.asked(2)
+        self.assertIn("`slack-webhook-env` は書く段にあれば行を消す", by_way["コネクタのワークスペース"])
+        self.assertIn("`slack-workspace` は聞かず、書く段にあれば行を消す", by_way["Webhook"])
+        self.assertNotIn("足さない", by_way["Webhook"], "a line left from the connector is taken out, not only not added")
+
+    def test_checks_only_for_the_way_used(self):  # 「送り方を替えたときの前の値」: the workspace's name is compared only for a connector
+        checks = setup_step(4)
+        intro = checks.split("\n- ", 1)[0]
+        assert_words(self, intro, ("書いた後に効く `notify`（下の「設定の形」の出力の `values`）で使わない確かめは行わず、対象外と出す",
+                                   "Webhook の環境変数は `slack:…`・`none`", "組織名は `webhook`・`none`", "チャンネルは `slack:me`・`webhook`・`none` のとき",
+                                   "組織の名前はコネクタのときだけ比べる"))
+        self.assertIn("`slack:<チャンネル>` を Step 3 で読んだ一覧と", labeled(checks, "チャンネル"))
+        shown = code_blocks(setup_step(5))[0]
+        assert_words(self, shown, ("組織名: <<名前>（<同じ | 違う | 読めない>） | 対象外>", "一覧に無い", "対象外（DM・Webhook・送らない）"))
+        # `直す` is recommended for a different workspace only where the name is compared
+        confirm = setup_step(5).split("この内容で書きますか？", 1)[1].split("\n", 1)[0]
+        self.assertIn("組織名は、書いた後に効く `notify` が `slack:…` のときだけ比べ、Webhook では対象外", confirm)
+
+    def test_a_dm_now_is_recommended(self):  # 「今の値が自分宛ての DM のときのチャンネルの推奨」
+        channel = self.asked(2)["コネクタのワークスペース"]
+        assert_words(self, channel, ("今の値が `slack:me` なら `自分宛ての DM`）、無ければ `一覧から選ぶ`", "今の値が `slack:me` なら、そのことを問いの文に添える"))
+        self.assertNotIn("推奨は今の値のチャンネル、", channel, "the DM now is the value now too")
+
+    def test_no_slack_connect(self):  # 「社外と共有しているチャンネル」
+        channel = self.asked(2)["コネクタのワークスペース"]
+        listed = channel[:channel.find("本文に番号付きで並べてから")]
+        assert_words(self, listed, ("社外と共有していないもの（Slack Connect のチャンネルは除く", "`shared=internal`"))
+
+    def test_the_channel_now_and_free_input(self):  # the channel now is checked against the list; free input is a name from the list
+        channel = self.asked(2)["コネクタのワークスペース"]
+        choices = channel.split("案は今の値のチャンネル", 1)[1].split("。", 1)[0]
+        assert_words(self, choices, ("一覧にあるときだけ", "一覧に無ければ", "案に置かず問いの文でそう伝える"))
+        chosen = channel.split("`一覧から選ぶ` なら、", 1)[1].split("一覧を1回読み直しても読めなければ", 1)[0]
+        assert_words(self, chosen, ("この問いの自由入力に書かれていれば、それを文章で聞いた答えとする", "「答えが無い・自由入力の答え」のとおり確かめてから"))
+        self.assertLess(chosen.find("確かめてから"), chosen.find("一覧にあるもの"), "a URL is caught before the list is looked at")
+        rule = labeled(SetupChoicesTest.ASKING, "答えが無い・自由入力の答え")
+        assert_words(self, rule, ("Step 5 は除く。Step 3 のチャンネルの問いも除き、その Step のとおり扱う",))
+
+    def test_the_profile_read_again(self):  # a profile not read once does not turn a connector's setting into a Webhook
+        workspace = self.asked(2)["ワークスペース"]
+        skip = workspace.split("コネクタが無いかプロフィールを読めなければ", 1)[1]
+        assert_words(self, skip, ("（読み直した後も）", "書く段の今の `notify` が `slack:…` なら、プロフィールを読めなかったことも伝え",
+                                  "`今の組のままにする`（組の3項目を変えない）の案を足して推奨にする"))
+        assert_words(self, workspace, ("読み方（読み直し）は notify.md の「コネクタ」",))
+        self.assertIn("その問いを省くなら Webhook の名前", setup_step(3).split("\n1. ", 1)[0], "the summary of the calls with the question skipped")
+
+    def test_a_typed_name_of_another_tier(self):  # slack-flow AC-7: a name typed is checked against `unset` too
+        webhook = self.asked(2)["Webhook"]
+        assert_words(self, webhook, ("`別の値を書く` の後に文章で聞いた名前や自由入力の名前も、外した名前と同じなら使わず",
+                                     "同じ Webhook（同じワークスペース）に届くことを伝えて聞き直す"))
+
+    # found in the review of the first build (2026-12-11)
+    def test_fixing_the_group_goes_back_to_step_3(self):  # `直す` does not write a channel or a name the questions would not take
+        confirm = setup_step(5)
+        fixing = confirm.split("`直す` を選んだら", 1)[1]
+        back = fixing.find("通知の組（送り方・ワークスペース・チャンネル・環境変数の名前）に触れる直しは、下書きを直接直さず")
+        self.assertNotEqual(-1, back)
+        rule = fixing[back:].split("\n", 1)[0]
+        assert_words(self, rule, ("Step 3 の該当する問い（送り方なら 1 の送り方、ほかは 2 のその問い）とその答えで決まる続きだけを聞き直し",
+                                  "同じ確かめ（チャンネルは一覧にあるものだけ・Slack Connect は除く・`unset` の名前は使わない）を通してから下書きを直す"))
+        self.assertLess(rule.find("聞き直し"), rule.find("下書きを直す"), "checked by Step 3 before the draft is changed")
+        # a channel not in the list recommends `直す`, as a different workspace or an error does
+        recommended = confirm.split("この内容で書きますか？", 1)[1].split("\n", 1)[0]
+        fix = recommended.find("`直す` を推奨にする")
+        self.assertNotEqual(-1, fix)
+        for words in ("組織名が `違う`", "「設定の形」に `errors` があれば", "チャンネルが `一覧に無い` なら"):
+            with self.subTest(words=words):
+                self.assertTrue(0 <= recommended.find(words) < fix, words)
+
+    def test_the_channel_now_in_any_form(self):  # `slack:general` (0.3.0) and `slack:C…` (settings.md) are matched too
+        channel = self.asked(2)["コネクタのワークスペース"]
+        match = channel.find("今の値のチャンネルは、先頭の `#` の有無を問わない名前か一覧の ID で一覧と照合する")
+        self.assertNotEqual(-1, match)
+        self.assertLess(match, channel.find("推奨は今の値"), "matched before the value now is recommended")
+        checks = setup_step(4)
+        assert_words(self, labeled(checks, "チャンネル"), ("`slack:<チャンネル>` を Step 3 で読んだ一覧と、Step 3 と同じく先頭の `#` の有無を問わない名前か一覧の ID で照合する",))
+        # 対象外 only where no channel is used: a channel without `#` or by ID is checked
+        intro = checks.split("\n- ", 1)[0]
+        self.assertIn("チャンネルは `slack:me`・`webhook`・`none` のとき", intro)
+        self.assertNotIn("`slack:#<チャンネル>` でない", SETUP)
+        self.assertNotIn("`slack:#<チャンネル>` なら", setup_step(5))
+
+    def test_a_dm_now_only_in_the_same_workspace(self):  # a DM now is the value now only in the workspace chosen, as a channel is
+        channel = self.asked(2)["コネクタのワークスペース"]
+        same = channel.find("今の値として扱うのは、書く段の `slack-workspace` がこのワークスペースのときの `notify` だけにする（`slack:me` も。")
+        self.assertNotEqual(-1, same)
+        self.assertLess(same, channel.find("推奨は今の値"), "the workspace is compared before the value now is recommended")
+        choices = channel.split("案は今の値のチャンネル", 1)[1].split("。", 1)[0]
+        self.assertNotIn("`slack-workspace`", choices, "the workspace is compared for the DM as for the channel, not for the channel only")
+
+    def test_the_other_items_after_the_slack_questions(self):  # the purpose: workspace → channel → the final confirmation
+        intro = setup_step(3).split("\n1. ", 1)[0]
+        others = intro.find("`ほかに変える項目はありますか？`")
+        for words in ("2 の問い（`Slack に送る` ならワークスペース", "コネクタのワークスペースならチャンネル", "Webhook なら環境変数の名前",
+                      "`一覧から選ぶ` ならチャンネル名（文章で）"):
+            with self.subTest(words=words):
+                self.assertTrue(0 <= intro.find(words) < others, words)
+        assert_words(self, intro, ("Slack の問いを続けて聞き終えてから、ほかの項目を聞く", "`送らない`・`書かない` なら 1 の後にすぐ聞く"))
+        self.assertEqual(intro.count("ほかに変える項目はありますか？"), 1, "asked once, after the Slack questions")
+
+    # 決めた方針, decided before the fourth round (2026-12-11)
+    NO_LIST = ("`今の組のままにする`", "`自分宛ての DM`", "`送り方を選び直す`")
+
+    def no_list(self) -> str:
+        """The connector's channel question when the list cannot be read."""
+        channel = self.asked(2)["コネクタのワークスペース"]
+        parts = channel.split("一覧を1回読み直しても読めなければ", 1)
+        self.assertEqual(len(parts), 2, "read once again before giving up")
+        return parts[1].split("\n", 1)[0]
+
+    def test_no_channel_name_without_the_list(self):  # 「一覧を読めないとき」: no name typed, so none shared outside or of the wrong form
+        rule = self.no_list()
+        assert_words(self, rule, ("（途中のページで失敗したときも。読めた分だけで並べない）", "チャンネル名は受けず", "一覧を読めるときにやり直せばチャンネルを選べると伝える",
+                                  "この問いの自由入力は、チャンネル名として使わずに同じ問いを聞き直す"))
+        choices = rule.split("案を ", 1)[1].split("にして、", 1)[0]
+        self.assertEqual(re.findall(r"`(?:今の組のままにする|自分宛ての DM|送り方を選び直す|別の値を書く|一覧から選ぶ)`", choices), list(self.NO_LIST))
+        assert_words(self, choices, ("書く段に今の組（`notify` が `webhook` か `slack:…`）があるときだけ", "（選んだら、1 の送り方だけを聞き直し、2 からやり直す）"))
+        # the recommended is the value now, else a choice there is (not the DM that did not ring, not the list that is not there)
+        recommended = rule.split("推奨は ", 1)[1].split("（", 1)[0]
+        self.assertEqual(re.findall(r"`[^`]+`", recommended), ["`今の組のままにする`", "`送り方を選び直す`"])
+        channel = self.asked(2)["コネクタのワークスペース"]
+        self.assertNotIn("`別の値を書く`", channel, "no channel name typed in any case")
+        self.assertNotIn("チャンネル（一覧を読めないとき）", SetupChoicesTest.ASKING)
+        # the one way left to type a name is from the list, its `#` taken off (no `slack:##dev`)
+        chosen = channel.split("`一覧から選ぶ` なら、", 1)[1].split("一覧を1回読み直しても", 1)[0]
+        assert_words(self, chosen, ("名前は先頭の `#` を除いて一覧と同じもの",))
+
+    def test_the_channel_now_is_kept(self):  # 「今の値のチャンネルの形」: the line not meant to change is not changed
+        channel = self.asked(2)["コネクタのワークスペース"]
+        kept = channel.find("今の値のチャンネルを選んだらその行を変えず（ID や `#` の無い名前もそのまま")
+        new = channel.find("一覧から新しく選んだら `slack:#<チャンネル名>`")
+        self.assertTrue(0 <= kept < new, "`slack:#<名前>` only for a channel newly chosen")
+        self.assertNotIn("`notify` は `slack:#<チャンネル名>`", channel)
+        self.assertIn("（ID なら、一覧で分かれば一覧の名前を添える）", setup_step(5))
+
+    def test_fixing_without_the_list(self):  # 「一覧を読めないとき」: `直す` too, so it can be left
+        fixing = setup_step(5).split("`直す` を選んだら", 1)[1].split("\n", 1)[0]
+        rule = fixing.split("一覧を読めないときも Step 3 と同じく", 1)
+        self.assertEqual(len(rule), 2)
+        assert_words(self, rule[1], ("チャンネル名は受けず",))
+        self.assertEqual(re.findall(r"`[^`]+`", rule[1].split(" にする", 1)[0]), list(self.NO_LIST))
+
+    def test_keeping_the_group_stays_recommended(self):  # the profile not read: `今の組のままにする` is not pushed out by the rule of no candidate
+        webhook = self.asked(2)["Webhook"]
+        none_left = webhook.split("外して候補が無ければ", 1)[1]
+        assert_words(self, none_left, ("推奨は `別の値を書く` だが、上の `今の組のままにする` を足したときは、それを推奨のまま残し", "その下に足した3案にする"))
+        self.assertNotIn("`別の値を書く`（推奨）", webhook)
+        self.assertNotIn("の2案にする", none_left)
+
+    def test_none_takes_the_two_lines(self):  # 「送らないを選んだときの組の行」: one place holds what happens to the group's lines
+        second = self.items(setup_step(3))["送り方に合わせた問い"].split("\n   - ", 1)[0]
+        lines = second.split("組の行は、送り方の答えで次のとおりにする", 1)
+        self.assertEqual(len(lines), 2)
+        assert_words(self, lines[1], ("`書かない` なら組の3項目の行をまとめて消す",
+                                      "`送らない` なら `notify` を `none` にし、組の残りの2行（`slack-webhook-env`・`slack-workspace`）を消す",
+                                      "`Slack に送る` で組の値が決まったら", "`今の組のままにする` を選んだときだけは、組の3項目を変えない"))
+        self.assertEqual(SETUP.count("組の残りの2行"), 1)
+
+    def test_no_test_notice_for_an_unchecked_channel(self):  # 「社外と共有しているチャンネル」 for the test notice too
+        notice = setup_step(6)
+        asking = notice.split("聞くのは、", 1)[1].split("ときだけにする", 1)[0]
+        assert_words(self, asking, ("組が使えた", "うえで、チャンネルが `一覧に無い`・`確かめていない` でない（社外と共有しているチャンネルに送らないため）"))
+        assert_words(self, notice, ("組が使えなかったか、チャンネルが `一覧に無い`・`確かめていない` なら聞かずに",))
 
 
 class SettingsDocTest(unittest.TestCase):
