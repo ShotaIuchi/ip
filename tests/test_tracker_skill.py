@@ -11,7 +11,8 @@ the wording of the instructions. They confirm the manifests and versions, the fr
 each reference file has a non-empty section for every common verb, that the operating-file format has the agreed
 headings, that decompose carries no tool-specific operation, and that no file names a real project or asks for
 credentials to be written down. For the sources, they confirm that every source kind has the agreed parts, that the
-record table has the agreed columns, and that setup and issue point at the import and the version check. For the view,
+record table has the agreed columns, that setup and issue point at the import and the version check, and they run the
+encoding of a GitHub file's path for the contents URL as written. For the view,
 they confirm the view format's items, common fields, output kinds and reading order, that the default views are written
 with those items, that each tool reference says how (or whether) a page can refetch it, and that the view skill names
 the rules it must keep. For the formats, they confirm the format items, groups, kinds and update values, that the built-in
@@ -34,10 +35,13 @@ for (50 by default) or reaches the last page, run through jq on a page that hold
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
 import subprocess
+import tempfile
 import unittest
+import urllib.parse
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -459,6 +463,46 @@ class SourcesTest(unittest.TestCase):
             if re.search(r"\s-f\s", command):
                 with self.subTest(command=command):
                     self.assertIn("-X GET", command)
+
+    def test_github_path_is_encoded_for_the_contents_url(self):  # GitHub file: the path goes into the URL encoded, the -f values raw
+        reading = sections_parts(sections(read(SOURCES), "##")["GitHub のファイル"])["読み方"]
+        self.assertIn("'repos/<owner>/<repo>/contents/<URL エンコードしたパス>'", reading)
+        self.assertIn("env HOME=/dev/null jq -rn --arg v '<パス>' '$v|split(\"/\")|map(@uri|", reading)
+        mark = sections_parts(sections(read(SOURCES), "##")["GitHub のファイル"])["版の印"]
+        self.assertIn("-f path='<パス>'", mark)
+
+    @unittest.skipUnless(shutil.which("bash") and shutil.which("jq"), "bash か jq が無い")
+    def test_github_path_encoding_runs_as_written(self):  # each part as a strict encoder gives it, "/" kept, on every jq and ~/.jq
+        reading = sections_parts(sections(read(SOURCES), "##")["GitHub のファイル"])["読み方"]
+        (command,) = re.findall(r"`((?:env \S+ )?jq -rn [^`]+)`", reading)  # the prefix is checked above; here the run shows it matters
+        self.assertNotIn("'", command.split(" '", 2)[2][:-1], "a `'` inside the program closes its quotes")
+        values = ("a/b c/it's (x)!*/日本.md", "README.md", "docs/運用.md", "(it's)!*", "x#y?z&w/100%",
+                  "~_.-/a+b=c;d,e@f:g$h", "dir//x", "")
+        with tempfile.TemporaryDirectory() as home:
+            # a person's ~/.jq that redefines the builtins the program uses: the command must not read it
+            Path(home, ".jq").write_text('def explode: []; def implode: "x"; def tostring: "x"; def add: "bent"; '
+                                         'def map(f): [.[] | "bent"]; def split($s): ["bent"]; def join($s): "bent";\n', encoding="utf-8")
+            env = {"PATH": os.environ.get("PATH", os.defpath), "HOME": home}
+
+            def run(line: str, value: str) -> str:
+                filled = line.replace("<パス>", value.replace("'", "'\\''"))
+                done = subprocess.run(["bash", "-c", filled], env=env, capture_output=True, text=True, encoding="utf-8")
+                self.assertEqual(done.returncode, 0, done.stderr)
+                return done.stdout
+
+            for value in values:
+                strict = "/".join(urllib.parse.quote(part, safe="") for part in value.split("/"))
+                with self.subTest(encode=value):
+                    encoded = run(command, value)
+                    self.assertEqual(encoded, strict + "\n")
+                    self.assertRegex(encoded[:-1], r"\A(?:[A-Za-z0-9._~/-]|%[0-9A-F]{2})*\Z", "only unreserved letters, %XX and /")
+                    self.assertEqual(encoded.count("/"), value.count("/"), "every / is kept")
+                    self.assertEqual(urllib.parse.unquote(encoded[:-1]), value)
+                with self.subTest(encode_after_jq_1_6=value):
+                    # jq 1.5 and 1.6 keep `A-Za-z0-9-_.!~*'()`: put that in for the `@uri` this jq runs
+                    old = "/".join(urllib.parse.quote(part, safe="!*'()") for part in value.split("/"))
+                    self.assertEqual(command.count("map(@uri|"), 1)
+                    self.assertEqual(run(command.replace("map(@uri|", "map("), old), strict + "\n")
 
     def test_tracker_names_fit_the_record(self):  # decided: `<tracker name> / <heading>` in 受け持った見出し
         text = read(FORMAT)
