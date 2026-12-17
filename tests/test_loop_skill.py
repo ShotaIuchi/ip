@@ -7,9 +7,12 @@ For `--unattended`, everything only an unattended caller needs sits in its own s
 it never asks (it stops with the kind and the reason in the report, also when the fixer returns a question), reviews only
 without a check, leaves doubtful files untracked after comparing the exact paths, works in a caller's working place (the
 repository root for everything, the checks run inside it on every call, the fixer told the same), and takes the marks of
-the diff and the untracked files before and after the review, "done" needing them equal. It holds only in a session whose
-user prompt starts with `/auto:task`. The interactive text keeps only the fixes that hold for a person's run too: literal
-paths, file paths only, and a fixer that writes nowhere outside and takes the text it reads as data.
+the diff and the untracked files before and after the review, "done" needing them equal. It holds only in a turn whose
+starting message (a scheduled run's and `/loop`'s too) starts at one of the entries (`/auto:task`, and `/auto:team` with
+`/loop <間隔> /auto:team …` since docs/specs/2026-12-11-auto-team.md, team AC-41), listed as a copy of the one list in
+tracker's unattended.md, the copy checked to be the same table and the same line on how an entry is compared (the command's word). The interactive text
+keeps only the fixes that hold for a person's run too: literal paths, file paths only, and a fixer that writes nowhere
+outside and takes the text it reads as data.
 They also confirm that review:loop and review compare the working place and the session's directory the same way (both roots
 from `git rev-parse --show-toplevel`), that the standard review still takes the correctness part when they are the same, and
 that review's own reviewers are always told the repository's absolute path.
@@ -18,8 +21,12 @@ that review's own reviewers are always told the repository's absolute path.
 from __future__ import annotations
 
 import re
+import sys
 import unittest
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # also when run as tests.test_loop_skill
+from permission_forms import PERL_RUN  # noqa: E402  how the orchestrator runs a command in a place without a `cd`
 
 ROOT = Path(__file__).resolve().parent.parent
 LOOP = (ROOT / "plugins" / "review" / "skills" / "loop" / "SKILL.md").read_text(encoding="utf-8")
@@ -78,6 +85,21 @@ def unattended_body() -> str:
     return UNATTENDED[len(title):].lstrip("\n").split("\n\n", 1)[1]
 
 
+def table_lines(text: str) -> list[str]:
+    """The lines of the markdown tables in `text`, as written."""
+    return [line for line in text.splitlines() if line.startswith("|")]
+
+
+def entry_list(text: str) -> list[str]:
+    """The list of entries as written: its table's lines and the line on how an entry is compared (team AC-41)."""
+    return table_lines(text) + [line for line in text.splitlines() if line.startswith("入口はコマンドの語で比べ")]
+
+
+def turn_lines(text: str) -> list[str]:
+    """The line that says what a turn (回) is, which the copies carry as tracker's (team spec 決めた方針「当てはまる条件」)."""
+    return [line.strip() for line in text.splitlines() if line.strip().startswith("回は、")]
+
+
 def unattended_rules() -> list[str]:
     return re.findall(r"(?ms)^- (.+?)(?=^- |\Z)", unattended_body())
 
@@ -119,23 +141,58 @@ class UnattendedTest(unittest.TestCase):
                 self.assertIn(word, files)
         self.assertIn("外して続け", self.rule("`--with`"))
 
-    def test_only_under_auto_task(self):  # the same condition as tracker's unattended.md: the AI writes the argument, not the user prompt
+    def test_only_under_an_entry(self):  # the same condition as tracker's unattended.md: the AI writes the argument, not the user's message
         intro = unattended_body().split("\n- ", 1)[0]
-        for word in ("このセッションのユーザーのプロンプト（定期実行のプロンプトを含む）", "`/auto:task`（Codex は `$auto:task`）で始まり",
-                     "`loop` がその手順の中で呼ばれたときだけ", "`references/unattended.md` と同じ条件", "`--unattended` が付いていても無視して、いつもどおり聞く",
-                     "`auto:task` は AI からは呼べない", "対話の振る舞いは変えない"):
+        # only the turn whose starting message starts at an entry: in an interactive session that runs `/loop`, other messages queue too
+        turn = "今の回を始めたユーザーのメッセージ（定期実行・`/loop` が送ったものを含む）が下の入口の一覧のどれかで始まり"
+        for word in ("定期実行のスキル（下の入口の一覧の呼び出し元）", turn, "`loop` がその回の手順の中で呼ばれたときだけ", "`references/unattended.md` と同じ条件",
+                     "同じセッションのほかの回が入口で始まっていても", "`--unattended` が付いていても無視して、いつもどおり聞く",
+                     "ユーザーのメッセージはそれでは変わらず", "`auto:task` は AI から呼べず、`auto:team` は AI が呼んでも最初の手順で入口を確かめて止まる", "対話の振る舞いは変えない"):
             with self.subTest(word=word):
                 self.assertIn(word, intro)
         tracker = (ROOT / "plugins" / "tracker" / "skills" / "issue" / "references" / "unattended.md").read_text(encoding="utf-8")
-        self.assertIn("このセッションのユーザーのプロンプト（定期実行のプロンプトを含む）が `/auto:task`（Codex は `$auto:task`）で始まり", tracker)
+        self.assertIn(turn, tracker)
+
+    def test_entries_copy_trackers_list(self):  # team AC-41: one list of entries, in tracker; this is a copy of it, the same table
+        tracker = (ROOT / "plugins" / "tracker" / "skills" / "issue" / "references" / "unattended.md").read_text(encoding="utf-8")
+        canon = tracker.split("## 当てはまるとき", 1)[1].split("\n## ", 1)[0]
+        intro = unattended_body().split("\n- ", 1)[0]
+        self.assertEqual(entry_list(intro), entry_list(canon))
+        self.assertEqual(len(entry_list(canon)), 5, "a head, its rule, the two entries and how an entry is compared")
+        self.assertIn("`/auto:team-setup …`・`/auto:team-pick …` は、人が使う対話のスキルなので入口でない", entry_list(intro)[-1])
+        # what a turn is: the same line as tracker's, so a turn a helper's notice starts stays in the run here too
+        self.assertEqual(len(turn_lines(canon)), 1)
+        self.assertEqual(turn_lines(intro), turn_lines(canon))
+        for word in ("入口の一覧の正本は tracker の `issue` の `references/unattended.md` の「当てはまるとき」", "ここにはそれを写してある",
+                     "別のプラグインのファイルは、置き場所が版ごとに分かれ、別々にも入れられるので読まない", "変えるときは正本と同じに変える"):
+            with self.subTest(word=word):
+                self.assertIn(word, intro)
+        self.assertIn("定期実行のスキル（`auto:task`・`auto:team`）", sections(LOOP)[UNATTENDED_HEAD])
+
+    def test_long_commands(self):  # docs/specs/2026-12-11-auto-team.md AC-44 (決めた方針「呼んだスキルの中のコマンドの時間」 after the respec of
+        # 2026-12-17): one line. A command cut off (moved to the background, or a time-out from the review it calls) stops the loop with
+        # a time-out, never a pass or a check to fix, and no caller gives a time limit's form (dev:build has the same text:
+        # test_dev_unattended)
+        rule = re.sub(r"\n\s*", "", self.rule("**長く走るコマンド**: "))
+        for word in ("長く走りうるコマンド（チェック・テスト・ビルドなど。係が走らせるものも）は前面で走らせ",
+                     "打ち切られたら（バックグラウンドに移ったとき・中で呼んだ `review` が時間切れを返したときも）、直さずに止まって時間切れを返す",
+                     "止まった理由の1行目の種類を `時間切れ` にし", "コマンドを走らせる係への指示にも"):
+            with self.subTest(word=word):
+                self.assertIn(word, rule)
+        self.assertEqual(len(self.rule("**長く走るコマンド**: ").strip().splitlines()), 1, "one line")
+        for word in ("時間の上限の形", "終了コード 142", "BASH_DEFAULT_TIMEOUT_MS", "TaskStop", "時間切れの失敗として報告に書く"):
+            with self.subTest(gone=word):
+                self.assertNotIn(word, UNATTENDED)
+        # the kind is one the report lists
+        self.assertIn("`作業場所の状態`・`時間切れ` のどれか", self.rule("**報告**"))
 
     def test_done_only_on_what_was_reviewed(self):  # a change made while review ran was never reviewed
         marks = self.rule("**レビューした差分の印**: 2-2")
         lines = [line.strip() for line in re.findall(r"```[^\n]*\n(.*?)```", marks, re.S)[0].splitlines() if line.strip()]
         # the work tree is read with git's settings (a clean filter, an fsmonitor), so the names are taken out, and no textconv runs
-        self.assertEqual(lines, ["(<外す> git -C '<ルート>' diff --no-ext-diff --no-textconv --no-color --no-renames --full-index --src-prefix=a/ --dst-prefix=b/ '<起点>'"
-                                 " | git -C '<ルート>' hash-object --stdin)",
-                                 "(<外す> git -C '<ルート>' -c core.quotePath=false ls-files --others --exclude-standard -z | git -C '<ルート>' hash-object --stdin)"])
+        self.assertEqual(lines, ["<外す> git -C '<ルート>' diff --no-ext-diff --no-textconv --no-color --no-renames --full-index --src-prefix=a/ --dst-prefix=b/ '<起点>'"
+                                 " | git -C '<ルート>' hash-object --stdin",
+                                 "<外す> git -C '<ルート>' -c core.quotePath=false ls-files --others --exclude-standard -z | git -C '<ルート>' hash-object --stdin"])
         for word in ("2-2 で `review` を呼ぶ直前と返った直後", "差分の中身の印と未追跡のファイルの一覧の印", "固定する",
                      "2-3 の「完了」は、2-2 の前後の印がどちらも同じときだけ", "状態を「無人のため停止」にして、種類 `印が違う` を「止まった理由」に書く"):
             with self.subTest(word=word):
@@ -146,17 +203,20 @@ class UnattendedTest(unittest.TestCase):
         self.assertIsNotNone(names, "a bullet of its own")
         place = re.search(r"(?ms)^- \*\*作業場所を渡されたとき\*\*.*?(?=^- \*\*)", UNATTENDED).group(0)
         self.assertLess(UNATTENDED.index("- **外す環境変数**"), UNATTENDED.index("- **作業場所を渡されたとき**"), "defined before the working place uses it")
-        for word in ("作業場所を渡されたかによらない", "`<外す>` は `unset '<名前>' '<名前>' &&`", "`(<外す> <コマンド>)` の形で走らせる",
+        for word in ("作業場所を渡されたかによらない", "`<外す>` は `unset <名前> <名前> &&`（渡された名前をすべて、引用符で囲まずに並べる",
+                     "単一引用符で囲んだ名前は、許可の規則で動くときに断られるため",
+                     f"リポジトリのコードは、まとめ役は `<外す> {PERL_RUN} -- '<場所>' <コマンド>`", "修正係は `cd '<場所>' && <外す> <コマンド>`",
+                     "git は `cd` を付けずに `<外す> git -C '<場所>' …` の形で走らせる", "その呼び出しの中だけで外れる",
                      "`review` を呼ぶときは同じ名前を渡す", "伝えられない先", "まとめ役が正確性の観点でレビューする"):
             with self.subTest(word=word):
                 self.assertIn(word, names.group(0))
-        self.assertIn("（`<外す>` は「外す環境変数」）", place)
-        self.assertNotIn("`unset '<名前>'", place)
+        self.assertIn("（`<外す>` は「外す環境変数」、", place)
+        self.assertNotIn("`unset <名前>", place)
 
     def test_report(self):  # auto AC-13: what an unattended run adds to the report, and the ask it leaves out
         report = self.rule("**報告**")
         for word in ("「無人のため停止」", "`**レビューした差分の印**: <最後の 2-2 で review が返った直後の、差分の中身の印>`", "`## 止まった理由`", "1行目に種類",
-                     "`止めて聞く時の<1〜5>`・`修正係の質問`・`印が違う`・`変更が無い`・`作業場所の状態`", "`## 追跡の印を付けなかったファイル`",
+                     "`止めて聞く時の<1〜5>`・`修正係の質問`・`印が違う`・`変更が無い`・`作業場所の状態`・`時間切れ`", "`## 追跡の印を付けなかったファイル`",
                      "どれを直すか聞く1行は書かない"):
             with self.subTest(word=word):
                 self.assertIn(word, report)
@@ -185,11 +245,16 @@ class UnattendedTest(unittest.TestCase):
             with self.subTest(word=word):
                 self.assertIn(word, place)
 
-    def test_commands_run_in_the_working_place(self):  # the shell goes back to the session's directory on every call
+    def test_commands_run_in_the_working_place(self):  # an orchestrator's `cd` may stay for the next call, an agent's shell goes back
         place = self.rule("**作業場所を渡されたとき**")
-        for word in ("毎回 `(cd '<作業場所>' && <外す> <コマンド>)` の形で実行する", "呼び出しごとに元のディレクトリに戻り", "次の呼び出しに残らない",
-                     "毎回 `cd '<path>' && <外す>` を付ける", "<path> の下の絶対パスだけで行う", "変えないリポジトリ: <その出力>（この中は変えない）",
-                     "今いるディレクトリの `git rev-parse --show-toplevel` の出力と違えば"):
+        for word in ("今のディレクトリに頼らず", "まとめ役の `cd` は次の呼び出しに残り", "係のシェルは呼び出しごとに元のディレクトリに戻る",
+                     # the orchestrator never cds (git.md 「コマンドを走らせる場所」 of auto:task, which calls the loop in its own conversation)
+                     "まとめ役は `cd` せずに、", f"チェックを毎回 `<外す> {PERL_RUN} -- '<作業場所>' <コマンド>` の形で実行する",
+                     "コマンドには毎回 `cd '<path>' && <外す>` を付け",
+                     "git は `cd` を付けずに `<外す> git -C '<path>'` で走らせる", "<path> の下の絶対パスだけで行う", "変えないリポジトリ: <その出力>（この中は変えない）",
+                     # the directory the session started in, not where a `cd` that stayed left the shell
+                     "起動したディレクトリ（このセッションを始めたディレクトリ。まとめ役の `cd` は次の呼び出しに残るので、今いるディレクトリとは限らない）の "
+                     "`git -C '<起動したディレクトリ>' rev-parse --show-toplevel` の出力と違えば"):
             with self.subTest(word=word):
                 self.assertIn(word, place)
         repeat = sections(LOOP)["Step 2 — 繰り返す"]

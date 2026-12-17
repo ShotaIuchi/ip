@@ -69,7 +69,7 @@ argument-hint: "[<対象: 空 | since <ref> | branch BASE..HEAD | ファイル�
 
 ## 無人で呼ばれたとき（`--unattended`）
 
-定期実行のスキル `auto:task` が、人のいないところで呼ぶときに付ける。決まり（当てはまる条件を含む）は `references/unattended.md`（この SKILL.md のディレクトリからの相対パス）にある。
+定期実行のスキル（`auto:task`・`auto:team`）が、人のいないところで呼ぶときに付ける。決まり（当てはまる条件を含む）は `references/unattended.md`（この SKILL.md のディレクトリからの相対パス）にある。
 `--unattended` が付いたときは、最初にそれを読んで従う。付いていなければ読まず、この文書のとおりに動く。
 
 ## Step 1 — 準備する
@@ -90,7 +90,7 @@ argument-hint: "[<対象: 空 | since <ref> | branch BASE..HEAD | ファイル�
   ユーザーが示していればそれを使い、無ければ `review` スキルの Step 1 の「変更の種類を決める」と同じ決め方
   （ユーザーの言葉・コミットのメッセージ・ブランチ名・差分の中身から）で決める。最後まで変えず、毎周 `review` と修正係に渡す。
 - **`--with` を確かめる。** 名前が `claude` と `codex` 以外なら、始める前に一度だけ聞く。今動いている AI と同じ名前は外す。
-  環境変数 `IP_PEER=1` のとき（別の AI として呼ばれているとき）は `--with` を無視する。確かめた一覧を控え、毎周それを渡す。
+  環境変数 `IP_PEER` が `1` のとき（別の AI として呼ばれているとき。`perl -e 'print $ENV{IP_PEER} // "", "\n"'` で確かめる）は `--with` を無視する。確かめた一覧を控え、毎周それを渡す。
 - **チェックのコマンドを探す**（テスト・ビルド・lint・型チェック。`package.json` の scripts、`Makefile`、`justfile`、CI の設定、README、`AGENTS.md` / `CLAUDE.md` など）。
   見つからなければ一度だけ聞く（無ければ、レビューだけで回し、報告に書く）。
   チェックには、ファイルを書き換えないもの（`--fix`・`--write`・formatter は使わない）、外に出ていかないもの（deploy・publish などではない）を選ぶ。
@@ -237,7 +237,7 @@ outside と unrelated には、次の重要度ガイドで重要度を付ける:
 - <修正係の decisions>
 
 ## 変更
-<`(<外す> git diff --stat '<起点>')` の出力>
+<`<外す> git diff --stat '<起点>'` の出力>
 
 ## 見つけた範囲外の問題
 - [<重要度>] <path:line — 何が問題か — 直す案。修正係の outside（「同じ原因:」を付ける）、review の「見つけた範囲外の問題」、修正係の unrelated。

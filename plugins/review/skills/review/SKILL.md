@@ -65,7 +65,7 @@ argument-hint: "<ファイルパス | staged | diff | branch BASE..HEAD | since 
 呼ばれる側の CLI は、それぞれの既定のモデルで動く。
 
 環境変数 `IP_PEER` が `1` のときは、`--with` を無視する。このスキルが別の AI として呼ばれている最中であり、
-そこからさらに別の AI を呼ぶと、呼び合いが止まらなくなるためである（`echo "$IP_PEER"` で確かめる）。
+そこからさらに別の AI を呼ぶと、呼び合いが止まらなくなるためである（`perl -e 'print $ENV{IP_PEER} // "", "\n"'` で確かめる。`echo "$IP_PEER"` のような変数の展開は、許可の規則で動くとき（`--permission-mode dontAsk` など）に断られるため）。
 無視したときは、レポートの `**観点**` の行に「一緒に動かした AI: なし（IP_PEER=1 のため --with を無視）」と書く。
 
 ### 今動いている AI と同じ AI は呼ばない
@@ -114,15 +114,15 @@ argument-hint: "<ファイルパス | staged | diff | branch BASE..HEAD | since 
 
    | このスキルの対象 | 書き出すコマンド |
    |---|---|
-   | `staged` | `(<外す> git -C '<リポジトリ>' diff --cached > '<作業用のディレクトリ>/diff.patch')` |
-   | `diff` | `(<外す> git -C '<リポジトリ>' diff > '<作業用のディレクトリ>/diff.patch')` |
-   | `branch BASE..HEAD` | `(<外す> git -C '<リポジトリ>' diff '<BASE>..<HEAD>' > '<作業用のディレクトリ>/diff.patch')` |
-   | `since <ref>` | `(<外す> git -C '<リポジトリ>' diff '<ref>' > '<作業用のディレクトリ>/diff.patch')` |
+   | `staged` | `<外す> git -C '<リポジトリ>' diff --cached > '<作業用のディレクトリ>/diff.patch'` |
+   | `diff` | `<外す> git -C '<リポジトリ>' diff > '<作業用のディレクトリ>/diff.patch'` |
+   | `branch BASE..HEAD` | `<外す> git -C '<リポジトリ>' diff '<BASE>..<HEAD>' > '<作業用のディレクトリ>/diff.patch'` |
+   | `since <ref>` | `<外す> git -C '<リポジトリ>' diff '<ref>' > '<作業用のディレクトリ>/diff.patch'` |
    | `pr 123` | `gh pr diff <番号> --repo '<owner>/<repo>' > '<作業用のディレクトリ>/diff.patch'`（`--repo` は作業ディレクトリが対象のリポジトリでないとき） |
-   | 空 | Step 1 で選んだ差分と同じもの。`staged` / `diff` の行のコマンド、またはブランチの差分なら `(<外す> git -C '<リポジトリ>' diff '<ベースブランチ>...HEAD' > '<作業用のディレクトリ>/diff.patch')`（`<ベースブランチ>` は下の「レビュー対象の特定」で決めたもの） |
+   | 空 | Step 1 で選んだ差分と同じもの。`staged` / `diff` の行のコマンド、またはブランチの差分なら `<外す> git -C '<リポジトリ>' diff '<ベースブランチ>...HEAD' > '<作業用のディレクトリ>/diff.patch'`（`<ベースブランチ>` は下の「レビュー対象の特定」で決めたもの） |
 
    Step 1 で対象から外したパスがあれば、`git diff` の行の `>` の前に `-- . ':!<パス>'` を足して外す
-   （複数なら `':!<パス>'` を並べる。例: `(<外す> git -C '<リポジトリ>' diff '<ref>' -- . ':!docs/specs/foo.md' > …)`）。
+   （複数なら `':!<パス>'` を並べる。例: `<外す> git -C '<リポジトリ>' diff '<ref>' -- . ':!docs/specs/foo.md' > …`）。
    `gh pr diff` はパスを外せないので、PR のときは `diff.patch` はそのままにし、下の指示の「対象外」の行で外す。
    書き出したら、ファイルが空でないことを確かめる（空なら、取り出し方を見直す）。
    ファイルパス・説明が対象のときは `diff.patch` は作らず、指示に対象のファイルの一覧（リポジトリのルートからのパス）を書く。
@@ -130,11 +130,11 @@ argument-hint: "<ファイルパス | staged | diff | branch BASE..HEAD | since 
    **PR が対象のときの `<リポジトリ>`**（手順3のコマンドと指示に書くもの）は、次のとおりに決める。
    別の AI に差分と同じ版のファイルを読ませるためである（手元のチェックアウトは PR の版とは限らない）。
    1. 作業ディレクトリが git のリポジトリで、その remote のうち PR のリポジトリ（`gh pr view <番号> --json url` の URL の `<owner>/<repo>`）を
-      指すものがある（`(<外す> git -C '<リポジトリ>' remote -v)` で確かめる）なら、PR の head を作業用のディレクトリの下に出す
+      指すものがある（`<外す> git -C '<リポジトリ>' remote -v` で確かめる）なら、PR の head を作業用のディレクトリの下に出す
       （ネットワークはまとめ役側で使う。サンドボックスに止められたら、外で動かす許可を求める）:
       ```bash
-      (<外す> git -C '<リポジトリ>' fetch '<remote>' 'pull/<番号>/head')
-      (<外す> git -C '<リポジトリ>' worktree add --detach '<作業用のディレクトリ>/pr' FETCH_HEAD)
+      <外す> git -C '<リポジトリ>' fetch '<remote>' 'pull/<番号>/head'
+      <外す> git -C '<リポジトリ>' worktree add --detach '<作業用のディレクトリ>/pr' FETCH_HEAD
       ```
       `<外す>` は Step 1 の「外す環境変数」のもので、名前が伝えられなければ書かない（この節の git の操作で同じ）。`git -C '<作業用のディレクトリ>/pr' rev-parse HEAD` が `gh pr view <番号> --json headRefOid` の `headRefOid` と同じことを確かめ、
       手順3と指示の `<リポジトリ>` を `<作業用のディレクトリ>/pr` にする。手順4で、作業用のディレクトリと一緒に片付ける
@@ -145,7 +145,7 @@ argument-hint: "<ファイルパス | staged | diff | branch BASE..HEAD | since 
    そのうえで、`<指示のファイル>` に下の「別の AI に渡す指示」を書く。
 
 3. **AI ごとに、次のコマンドを実行する。** コマンドは `<…>` の部分だけを置き換えて、そのまま使う。
-   権限のオプション、時間の上限（`perl -e 'alarm 900; exec @ARGV' --`）、終了コードの記録（`; echo "exit=$?" >> …`）を
+   権限のオプション、時間の上限（`perl -e '…alarm 900; exec @ARGV' --`）、終了コードの記録（`; echo "exit=$?" >> …`）を
    足したり、削ったり、書き換えたりしない（読み取りだけで、ネットワークに出られず、15分の上限を付けて動かすためのものである）。
    `<リポジトリ>` はリポジトリのルートの絶対パス（PR が対象のときは手順2の「PR が対象のときの `<リポジトリ>`」で決めたもの）、
    ファイルは上の表の絶対パスにする。
@@ -154,21 +154,22 @@ argument-hint: "<ファイルパス | staged | diff | branch BASE..HEAD | since 
 
    **Codex**（結果は `-o` のファイルに入るので、標準出力は捨てる。呼ばれる側の出力がまとめ役に直接流れ込まないようにするため）:
    ```bash
-   IP_PEER=1 perl -e 'alarm 900; exec @ARGV' -- codex exec --sandbox read-only --ephemeral --skip-git-repo-check --ignore-user-config --ignore-rules --disable hooks -c web_search="disabled" -C '<リポジトリ>' -o '<結果のファイル>' - < '<指示のファイル>' > /dev/null 2> '<ログのファイル>'; echo "exit=$?" >> '<ログのファイル>'
+   perl -e '$ENV{IP_PEER}=1; alarm 900; exec @ARGV' -- codex exec --sandbox read-only --ephemeral --skip-git-repo-check --ignore-user-config --ignore-rules --disable hooks -c web_search="disabled" -C '<リポジトリ>' -o '<結果のファイル>' - < '<指示のファイル>' > /dev/null 2> '<ログのファイル>'; echo "exit=$?" >> '<ログのファイル>'
    ```
 
-   **Claude**（`claude` には `-C` に当たるオプションが無く、今いるディレクトリを読むので、サブシェル `( … )` の中の `cd` でリポジトリに移る。
-   サブシェルなのでまとめ役の作業ディレクトリは変わらず、向き先 `<` `>` `2>` はサブシェルの外にあるので、`cd` の失敗もログのファイルに残る）:
+   **Claude**（`claude` には `-C` に当たるオプションが無く、今いるディレクトリを読むので、perl が `chdir` でリポジトリに移ってから起動する。
+   シェルの `cd` を使わないのでまとめ役の作業ディレクトリは変わらず、移れなければ perl がその理由を標準エラー出力に書いて終わるので、`cd` の失敗もログのファイルに残る）:
    ```bash
-   ( cd '<リポジトリ>' && IP_PEER=1 perl -e 'alarm 900; exec @ARGV' -- claude -p --permission-mode plan --setting-sources "" --strict-mcp-config --tools Bash,Read,Glob,Grep --disallowedTools WebFetch WebSearch --settings '<サンドボックスの設定>' ) < '<指示のファイル>' > '<結果のファイル>' 2> '<ログのファイル>'; echo "exit=$?" >> '<ログのファイル>'
+   perl -e 'chdir shift or die "cd: $!\n"; $ENV{IP_PEER}=1; alarm 900; exec @ARGV' -- '<リポジトリ>' claude -p --permission-mode plan --setting-sources "" --strict-mcp-config --tools Bash,Read,Glob,Grep --disallowedTools WebFetch WebSearch --settings '<サンドボックスの設定>' < '<指示のファイル>' > '<結果のファイル>' 2> '<ログのファイル>'; echo "exit=$?" >> '<ログのファイル>'
    ```
    `<サンドボックスの設定>` は、次の1行をそのまま入れる（置き換える `<…>` はこれだけで、中身は変えない）:
    ```json
    {"sandbox":{"enabled":true,"failIfUnavailable":true,"allowUnsandboxedCommands":false,"autoAllowBashIfSandboxed":false,"network":{"strictAllowlist":true}}}
    ```
 
-   どちらも `IP_PEER=1` を付けて呼ぶ（呼ばれた側のこのスキルが `--with` を無視するため）。
-   `perl -e 'alarm 900; exec @ARGV' --` は、15分（900秒）経っても終わらなければ、perl が起動したプロセスを止め、
+   どちらも perl の中で環境変数 `IP_PEER` を `1` にして呼ぶ（呼ばれた側のこのスキルが `--with` を無視するため。`IP_PEER=1 perl …` と前に置く形は、
+   許可の規則（`Bash(perl *)` など）に当たらず断られるため。括弧のサブシェルと `cd` の後の書き出しも断られるので、移る・時間を区切るのは perl が行う）。
+   perl の `alarm 900; exec @ARGV` は、15分（900秒）経っても終わらなければ、perl が起動したプロセスを止め、
    終了コードは 142 になる（macOS には `timeout` が無いため perl で行う）。
    止まるのは perl が起動したプロセスだけで、Codex の本体（node のラッパーが起動したもの）や、呼ばれる側が起動したコマンドは、
    その後も自分で終わるまで動きうる（「必ず終わる」わけではない）。
@@ -192,9 +193,9 @@ argument-hint: "<ファイルパス | staged | diff | branch BASE..HEAD | since 
 
 4. **結果（成功・失敗・時間切れ）に関わらず、作業用のディレクトリを消す。** 結果のファイルとログのファイルを読み終えてから消す。
    手順2で PR の head を `<作業用のディレクトリ>/pr` に出していたら、先にそれを外す
-   （`<リポジトリ>` は作業ディレクトリのリポジトリ。外せなかったら、下で消したあとに `(<外す> git -C '<リポジトリ>' worktree prune)` を実行する）:
+   （`<リポジトリ>` は作業ディレクトリのリポジトリ。外せなかったら、下で消したあとに `<外す> git -C '<リポジトリ>' worktree prune` を実行する）:
    ```bash
-   (<外す> git -C '<リポジトリ>' worktree remove '<作業用のディレクトリ>/pr')
+   <外す> git -C '<リポジトリ>' worktree remove '<作業用のディレクトリ>/pr'
    ```
    消す前に、消すパスが手順1で `mktemp -d` が出力したパスと同じであることを確かめ、
    `prompt.md` があることを確かめてから消す（違うディレクトリを消さないため）:
@@ -283,12 +284,12 @@ argument-hint: "<ファイルパス | staged | diff | branch BASE..HEAD | since 
 | 入力 | 取得方法 |
 |---|---|
 | ファイルパス | 指定ファイルを読む |
-| `staged` | `(<外す> git diff --cached)` |
-| `diff` | `(<外す> git diff)`（未ステージ） |
-| `branch BASE..HEAD` | `(<外す> git diff 'BASE..HEAD')` と `(<外す> git log --no-show-signature --no-mailmap --format='%s%n%b' 'BASE..HEAD')` |
-| `since <ref>` | `(<外す> git diff '<ref>')`（`<ref>` から作業ツリーまで。コミット済みと未コミットの両方。未追跡のファイルは `git add -N` したものだけが入る） |
+| `staged` | `<外す> git diff --cached` |
+| `diff` | `<外す> git diff`（未ステージ） |
+| `branch BASE..HEAD` | `<外す> git diff 'BASE..HEAD'` と `<外す> git log --no-show-signature --no-mailmap --format='%s%n%b' 'BASE..HEAD'` |
+| `since <ref>` | `<外す> git diff '<ref>'`（`<ref>` から作業ツリーまで。コミット済みと未コミットの両方。未追跡のファイルは `git add -N` したものだけが入る） |
 | `pr 123` / `#123` | `gh pr view 123 --json title,body` と `gh pr diff 123`。リンクされた Issue があれば読む。番号は数字だけであることを確かめる（数字以外が入っていたら、コマンドに入れずにユーザーに聞く） |
-| 空 | `(<外す> git diff --cached)` → 空なら `(<外す> git diff)` → 空ならブランチの差分 `(<外す> git diff '<ベースブランチ>...HEAD')`（ベースブランチとの分岐点から HEAD まで）。`<ベースブランチ>` は `git rev-parse --abbrev-ref origin/HEAD` の出力（例: `origin/main`）。失敗したら `main`、無ければ `master`（`git rev-parse --verify` で有無を確かめる）。どれも無ければユーザーに聞く |
+| 空 | `<外す> git diff --cached` → 空なら `<外す> git diff` → 空ならブランチの差分 `<外す> git diff '<ベースブランチ>...HEAD'`（ベースブランチとの分岐点から HEAD まで）。`<ベースブランチ>` は `git rev-parse --abbrev-ref origin/HEAD` の出力（例: `origin/main`）。失敗したら `main`、無ければ `master`（`git rev-parse --verify` で有無を確かめる）。どれも無ければユーザーに聞く |
 | 説明（「認証フローをレビューして」等） | 関連ファイルを検索して読む。一致が不確かならユーザーに確認してから進める |
 
 呼び出し元がリポジトリのルート（絶対パス。`loop` が作業場所を渡したとき など）を伝えたら、表の git のコマンドはすべて `git -C '<リポジトリ>'` で行い、文脈のファイルもそこから読む
@@ -306,17 +307,23 @@ argument-hint: "<ファイルパス | staged | diff | branch BASE..HEAD | since 
 （自前の観点にも、別の AI に渡す指示にも入れる）。
 
 呼び出し元（`dev:build` など）やユーザーが対象から外すパス（仕様書など）を伝えたら、それを控え、どの観点の素材にも含めない
-（差分は `(<外す> git diff <…> -- . ':!<パス>')` で外して取る。別の AI には「別の AI と一緒にレビューする」の手順2のとおりに外す）。
+（差分は `<外す> git diff <…> -- . ':!<パス>'` で外して取る。別の AI には「別の AI と一緒にレビューする」の手順2のとおりに外す）。
 標準レビュー機能はパスを外して渡せないことがあるが、外したパスへの指摘は「正確性: 標準レビュー機能に任せる」の採用の決まりで外れる。
 
 **外す環境変数**: 呼び出し元（`loop` など）が外す環境変数の名前（Webhook の URL など秘密を入れたもの）を伝えたら控え、リポジトリのコード（テスト・変異テスト・ビルド・依存を入れるコマンド）と、
 下の読み取りのほかのすべての git の操作を走らせる誰もが、その環境変数を外して走らせるようにする（秘密をリポジトリのコードと、git の設定から走るプログラム（フック・ssh のコマンド・認証の helper・フィルタ・textconv・`core.fsmonitor`・マージドライバ・`gpg.program` など）に渡さないため。外すものを名前で並べると、足した操作が漏れるため）。外さずに走らせてよい git は、設定のプログラムを走らせない読み取り: `rev-parse`（ref・コミットを指す名前と `--show-toplevel`・`--is-shallow-repository`・`--abbrev-ref`・`--verify` だけ）・`merge-base`・`rev-list`（`--objects`・`--format` を付けない）・`log --no-show-signature --no-mailmap --format='<%G を含まない形>'`（差分を出すオプションを付けない。`--no-mailmap` は部分 clone で `mailmap.blob` を取りにいかないため）・`show-ref`・`config --get`・`remote get-url` で、ref の名前（`HEAD`・`origin/…`）か手元の git が出した sha を読むものだけ（人や API から来た名前・sha は手元に無いことがあり、部分 clone は取りにいくため）。自前の観点・別の AI・任せる先（標準レビュー機能）への指示には、
-次の1行を、`<外す>` を `unset '<名前>' '<名前>' &&`（伝えられた名前をすべて並べる）に置き換えて入れる。指示を渡せない任せる先（Claude Code の `code-review` と、
+次の1行を、`<外す>` を `unset <名前> <名前> &&`（伝えられた名前をすべて、引用符で囲まずに並べる。単一引用符で囲んだ名前は、許可の規則で動くときに断られるため）に置き換えて入れる。指示を渡せない任せる先（Claude Code の `code-review` と、
 サブエージェントに任せられないときの `review-agent`）には任せず、正確性も自前の観点として回す（「正確性: 標準レビュー機能に任せる」）。別の AI のコマンド（「呼び方」の手順3）は、先頭に `<外す>` を足して走らせる
-（手順3の「そのまま使う」の例外。シェルの呼び出しの中だけで外れる）。まとめ役が自分でコマンド（差分を書き出す `git diff`・PR の head を取る `git fetch`・`git worktree add` も）を走らせるときも同じ形にする。名前が伝えられなければ、この決まりは使わない。
+（手順3の「そのまま使う」の例外。シェルの呼び出しの中だけで外れる）。まとめ役が自分でコマンド（差分を書き出す `git diff`・PR の head を取る `git fetch`・`git worktree add` も）を走らせるときも同じ形にする（ただしまとめ役は `cd` せず、リポジトリのコードは `<外す> perl -e 'chdir shift or exit 125; exec { $ARGV[0] } @ARGV or exit 127' -- '<リポジトリ>' <コマンド>` の形にする。まとめ役の `cd` は次の呼び出しに残るため）。名前が伝えられなければ、この決まりは使わない。
 
 ```
-リポジトリのコードと git のコマンドを走らせるときは `(cd '<リポジトリ>' && <外す> <コマンド>)` の形にする（秘密を入れた環境変数を、リポジトリのコードと git の設定から走るプログラムに渡さないため）。環境変数の値を一覧や全体で出す操作をしない（例: `printenv`・`env -0`・引数の無い `env`・`set`・`export`・`export -p`・`declare -p`/`-x`・`typeset -p`/`-x`・`compgen -e`・`set -x`・`set -o xtrace`・`/proc/self/environ`・`ps -E`・`ps eww`）
+リポジトリのコードは `cd '<リポジトリ>' && <外す> <コマンド>` の形で、git は `cd` を付けずに `<外す> git -C '<リポジトリ>' <サブコマンド>` の形で、git をその呼び出しの最後に置いて走らせる（秘密を入れた環境変数を、リポジトリのコードと git の設定から走るプログラムに渡さないため。括弧のサブシェル・コマンド置換・`cd` の後の git は許可の規則で断られる）。環境変数の値を一覧や全体で出す操作をしない（例: `printenv`・`env -0`・引数の無い `env`・`set`・`export`・`export -p`・`declare -p`/`-x`・`typeset -p`/`-x`・`compgen -e`・`set -x`・`set -o xtrace`・`/proc/self/environ`・`ps -E`・`ps eww`）
+```
+
+**打ち切られたコマンド**: 打ち切られて終わらなかったコマンド（シェルのツールの打ち切り。バックグラウンドに移ったものも）は、指摘にせずに時間切れとして、レポートの `## 時間切れ` に走らせたコマンドとどこで走らせたかを書いて返す（出力が途中で切れて中身の誤りと分けられないため。自前の観点と、指示を渡せる任せる先への指示には、次の1行を入れる）。
+
+```
+打ち切られて終わらなかったコマンド（シェルのツールの打ち切り。バックグラウンドに移ったものも）は、指摘にせず、返す結果の `timed_out`（JSON で返すときは文字列の配列。ほかの形なら同じ名前の見出し）に書いて返す
 ```
 
 **変更の種類を決める。** 直し方をどこまで広く書くかは、変更の種類で変わる（設計では一番よい形、不具合修正では振る舞いが変わる範囲を狭く）。
@@ -349,7 +356,7 @@ argument-hint: "<ファイルパス | staged | diff | branch BASE..HEAD | since 
 #### 正確性: 標準レビュー機能に任せる（使える場合）
 
 Step 1 の「外す環境変数」の名前が伝えられたら、指示を渡せない Claude Code の `code-review` とサブエージェントに任せられないときの `review-agent` には任せず、正確性も自前の観点として回し、レポートの観点の行に `自前（外す環境変数のため）` と書く。
-Copilot の `code-review` とサブエージェント経由の `review-agent` に渡す指示には、Step 1 の「外す環境変数」の1行を入れる（下のそれぞれの「渡す」ところ）。
+Copilot の `code-review` とサブエージェント経由の `review-agent` に渡す指示には、Step 1 の「外す環境変数」の1行と「打ち切られたコマンド」の1行を入れる（下のそれぞれの「渡す」ところ）。
 
 自前の観点と同時に走らせてよい。任せた結果は、どの機能に任せたかと一緒にレポートに記録する。
 
@@ -369,7 +376,7 @@ Claude Code の `code-review` は対象の差分と文脈を今いるディレ�
 | `staged` / `diff` | 指定なし |
 | 空 | Step 1 で選んだ差分が、ステージした変更かステージしていない変更なら指定なし。ブランチの差分なら、コミットの範囲 `<ベースブランチ>...HEAD` |
 | `branch BASE..HEAD` | コミットの範囲 `<BASE>..<HEAD>`（受け取ったまま。ブランチの名前だけを渡すと、detached HEAD では名前が無く、どこと比べるかも `code-review` 任せになる） |
-| `since <ref>` | `<ref>` が今の HEAD と同じコミット（`(<外す> git rev-parse '<ref>')` と `git rev-parse HEAD` が一致）なら指定なし。違えば、コミットの範囲 `<ref の sha>..HEAD`（sha は `(<外す> git rev-parse --verify '<ref>^{commit}')` の出力）と、未コミットの変更があれば指定なしの2回 |
+| `since <ref>` | `<ref>` が今の HEAD と同じコミット（`<外す> git rev-parse '<ref>'` と `git rev-parse HEAD` が一致）なら指定なし。違えば、コミットの範囲 `<ref の sha>..HEAD`（sha は `<外す> git rev-parse --verify '<ref>^{commit}'` の出力）と、未コミットの変更があれば指定なしの2回 |
 | `pr 123` | PR の URL（番号だけだと、作業ディレクトリが対象のリポジトリでない時に失敗する） |
 | ファイルパス | そのパス |
 
@@ -385,14 +392,14 @@ Claude Code の `code-review` は対象の差分と文脈を今いるディレ�
 **Codex: `review-agent` システムスキル**
 
 `$review-agent` を明示して呼ぶ（自動では呼ばれない設定のスキルである）。サブエージェントを起動できる場合は、
-サブエージェントに `$review-agent` でのレビューを任せる（そのサブエージェントへの指示に、<Step 1 の「外す環境変数」の1行（名前が伝えられたときだけ）> を入れる）。対象は次のように伝える:
+サブエージェントに `$review-agent` でのレビューを任せる（そのサブエージェントへの指示に、<Step 1 の「外す環境変数」の1行（名前が伝えられたときだけ）> と <Step 1 の「打ち切られたコマンド」の1行> を入れる）。対象は次のように伝える:
 
 | このスキルの対象 | `review-agent` に伝える対象 |
 |---|---|
 | `staged` / `diff` | コミットしていない変更 |
 | 空 | Step 1 で選んだ差分が、ステージした変更かステージしていない変更ならコミットしていない変更。ブランチの差分なら、ベースブランチ `<ベースブランチ>` との差分 |
-| `branch BASE..HEAD` | `<HEAD>` が今の HEAD と同じコミット（`(<外す> git rev-parse '<HEAD>')` と `git rev-parse HEAD` が一致）なら、ベースブランチ `<BASE>` との差分。違えば `(<外す> git diff '<BASE>..<HEAD>')` の差分（独自のレビュー指示として渡す） |
-| `since <ref>` | `<ref>` が今の HEAD と同じコミットならコミットしていない変更。それ以外は `(<外す> git diff '<ref>')` の差分（独自のレビュー指示として渡す） |
+| `branch BASE..HEAD` | `<HEAD>` が今の HEAD と同じコミット（`<外す> git rev-parse '<HEAD>'` と `git rev-parse HEAD` が一致）なら、ベースブランチ `<BASE>` との差分。違えば `<外す> git diff '<BASE>..<HEAD>'` の差分（独自のレビュー指示として渡す） |
+| `since <ref>` | `<ref>` が今の HEAD と同じコミットならコミットしていない変更。それ以外は `<外す> git diff '<ref>'` の差分（独自のレビュー指示として渡す） |
 | `pr 123` | `gh pr diff 123` の差分（独自のレビュー指示として渡す） |
 | ファイルパス | そのファイル（独自のレビュー指示として渡す） |
 
@@ -402,7 +409,7 @@ Claude Code の `code-review` は対象の差分と文脈を今いるディレ�
 **GitHub Copilot CLI: `code-review` サブエージェント**
 
 `task` ツールで agent_type に `code-review` を指定して起動し、対象の差分（上の表の `git diff` などで取ったもの）と、
-リポジトリのパスと、<Step 1 の「外す環境変数」の1行（名前が伝えられたときだけ）> を渡す。返ってきた指摘には、共通ファイルの「標準レビュー機能の重要度の読み替え」のとおりに重要度を付け直す。
+リポジトリのパスと、<Step 1 の「外す環境変数」の1行（名前が伝えられたときだけ）> と <Step 1 の「打ち切られたコマンド」の1行> を渡す。返ってきた指摘には、共通ファイルの「標準レビュー機能の重要度の読み替え」のとおりに重要度を付け直す。
 
 どれも使えない、または呼び出しに失敗した場合は、正確性も下の手順で自前の観点として回し、レポートにその旨を書く。
 
@@ -433,6 +440,7 @@ Claude Code の `code-review` は対象の差分と文脈を今いるディレ�
 
 <Step 1 の「直し方の広さ」>
 <Step 1 の「外す環境変数」の1行（名前が伝えられたときだけ）>
+<Step 1 の「打ち切られたコマンド」の1行>
 
 重要度は Must / Should / Could / Good で、次の定義で付ける:
 <共通ファイルの「重要度ガイド」の表をそのまま入れる>
@@ -468,6 +476,7 @@ Claude Code の `code-review` は対象の差分と文脈を今いるディレ�
 自前の観点と別の AI が同じ問題を指摘した場合も同じく1件にまとめ、「重複指摘」表の「指摘した観点」に両方（例: `セキュリティ、正確性/codex`）を書く。
 `code-review` の pre_existing と、観点（別の AI を含む）が返した範囲外の問題（`out_of_scope`・「範囲外」）は、番号付きの指摘とは分けて集め、
 共通ファイルの「範囲外の問題のまとめ方」のとおりにまとめて、レポート末尾の「見つけた範囲外の問題」に載せる。
+Step 1 の「打ち切られたコマンド」で時間切れにしたコマンド（観点の係と任せる先が `timed_out` で返したものも）は、指摘に入れず（番号も振らない）、レポートの `## 時間切れ` に並べる。
 
 レポートは共通ファイルの「表示の決まり」に従って出す。`--all` が無ければ、Could と Good の節、重複指摘の表の Could の行、
 「見つけた範囲外の問題」の Could の行は出さず、それぞれ省いた件数の1行（「省いた件数の1行の形」のその場所の形）にする（未確認のものは「表示の決まり」の例外で、省かない）。
@@ -483,6 +492,10 @@ Claude Code の `code-review` は対象の差分と文脈を今いるディレ�
 **変更の種類**: <種類>（<決めた根拠>）
 **観点**: <使った観点>（正確性: code-review に委譲 | review-agent に委譲 | Copilot の code-review に委譲 | 自前 | 自前（外す環境変数のため） ／ 最新動向: 実施 | Web検索不可のため省略 | 対象外 ／ 一緒に動かした AI: <AI>: 実施 | <AI>: 実行できず（<理由>） | <AI>: 同じ AI のため省略 | なし（IP_PEER=1 のため --with を無視）。`--with` が無ければ書かない）
 （「一緒に動かした AI」の値はこの並びが正規の定義である。`dev:build` の報告もこれを使う）
+
+<Step 1 の「打ち切られたコマンド」で時間切れにしたコマンドがあるときだけ、次の節を出す（無ければ書かない）>
+## 時間切れ
+- `<走らせたコマンド>` — <まとめ役 | <観点>の係 | <任せる先>>（指摘にしていない）
 
 | 重要度 | 件数 |
 |---|---|

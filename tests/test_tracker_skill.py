@@ -4,7 +4,8 @@ on viewing tickets in a common shape (docs/specs/2026-11-25-tracker-view.md, "vi
 on choosing how a view is shown with display formats (docs/specs/2026-11-26-tracker-view-formats.md, "formats AC-1 … AC-9"),
 on building artifact pages from HTML templates and two shared scripts (docs/specs/2026-11-26-tracker-view-templates.md,
 "templates AC-1 … AC-9"), and on the unattended rules and the unattended GitHub reference that auto:task relies on
-(docs/specs/2026-12-04-auto-task.md, "auto AC-12, AC-14, AC-16, AC-29, AC-31").
+(docs/specs/2026-12-04-auto-task.md, "auto AC-12, AC-14, AC-16, AC-29, AC-31"), extended to auto:team
+(docs/specs/2026-12-11-auto-team.md, "team AC-4, AC-41 … AC-43").
 
 SKILL.md and the reference files are instructions for an AI, so these tests cannot run the skills, and they do not pin
 the wording of the instructions. They confirm the manifests and versions, the frontmatter and the length limits, that
@@ -30,6 +31,11 @@ github-rest.md, which unattended.md points at, writes only the allowed operation
 paths (no GraphQL, no `search/`, no `user`: the login comes in the request), its 「探す」 paging until it holds the issues asked
 for (50 by default) or reaches the last page, run through jq on a page that holds pull requests too. Jira's 「探す」 warns that
 `!=` misses an empty field.
+For auto:team, they confirm that unattended.md holds the one list of entries (the copies in review:loop and dev are checked
+against it in their own tests) and a table of what each caller may do unattended (auto:task's row as it was; auto:team's
+without the assignee, body, title or a state move, its `auto-team` removal only for the reasons the request names, the same
+reasons auto:team gives), and that github-rest.md adds the child, the dependency and the two reads they need, each run
+through a stand-in `gh` that records the arguments the shell hands it, with its jq run on made-up issues.
 """
 
 from __future__ import annotations
@@ -39,6 +45,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 import urllib.parse
@@ -78,7 +85,17 @@ ALL_DOCS = [ISSUE, SETUP, *TOOL_REFERENCES, UNATTENDED, GITHUB_REST, FORMAT, SOU
 VERBS = ("探す", "見る", "作る", "子を作る", "更新", "状態を進める", "コメント", "依存を付ける", "工数を記録する")
 FORMAT_HEADINGS = ("接続先", "状態の流れ", "課題の種類と必須項目", "テンプレート", "ラベルと命名", "工数", "代わりの決まり", "その他")
 LINE_LIMITS = {ISSUE: 150, SETUP: 150, FORMAT: 115, SOURCES: 100, DECOMPOSE: 221,
-               ISSUE_DIR / "references" / "jira.md": 110, ISSUE_DIR / "references" / "github.md": 110, UNATTENDED: 50, GITHUB_REST: 60,
+               ISSUE_DIR / "references" / "jira.md": 110, ISSUE_DIR / "references" / "github.md": 110,
+               # team AC-4: unattended.md grew by the list of entries, how an entry is compared (team AC-41), the table of callers and
+               # what a turn is (team spec 決めた方針「当てはまる条件」 of 2026-12-16) (it was 50), and the canonical 「コマンドの形」 that the
+               # unattended rules of review:loop, dev:spec and dev:build copy (the forms an unattended run under permission rules refuses;
+               # 10 lines, added 2026-12-17 by the user's answer of 2026-12-15 that a limit goes up by the lines added), and in it the
+               # coordinator's form for a command in a place without a `cd` (a `cd` stays for the caller's next calls; 2 lines, 2026-12-17)
+               UNATTENDED: 68,
+               # team AC-4, AC-43: github-rest.md grew by three operations and two reads (it was 60); the line for re-adding a child that
+               # could not be put under its parent went with the respec of 2026-12-17 (決めた方針「GitHub の無人の操作」), and the limit stays
+               # the spec's 81
+               GITHUB_REST: 81,
                VIEW: 170, VIEW_FORMAT: 100, DEFAULT_VIEWS: 100, DISPLAY_FORMAT: 120, DEFAULT_FORMATS: 100,
                RUNTIME: 700, RENDER: 450, **{path: 150 for path in TEMPLATE_KINDS.values()}}
 SOURCE_KINDS = ("Google Docs", "Gist", "GitHub のファイル", "Confluence", "URL")
@@ -1289,6 +1306,44 @@ class TemplateTest(unittest.TestCase):
         self.assertIn(PERSONAL_TEMPLATES, sections(read(VIEW), "##")["守ること"])
 
 
+# the list of entries: unattended.md holds the one list; review:loop and dev copy it (checked in their own tests).
+# team AC-41: `/loop` counts only in the one form whose interval is followed by `/auto:team` (the turns it sends start with `/auto:team`)
+LOOP_ENTRY = "`/loop <間隔> /auto:team …`"
+ENTRIES = {"`/auto:task`（Codex は `$auto:task`）": "`auto:task`",
+           f"`/auto:team`・{LOOP_ENTRY}（`/loop` は、間隔の後ろが `/auto:team` で始まるこの形だけ）": "`auto:team`"}
+# team AC-41: an entry is the command's word, followed by a space or the end of the line (the skills a person runs, whose
+# names go on from `/auto:team`, are not entries); a line of the list, so the copies carry it too
+ENTRY_WORD = ("入口はコマンドの語で比べ、`/auto:task`・`$auto:task`・`/auto:team`（`/loop` の間隔の後ろのものも）の後ろが空白か行末のときだけ当てはまる"
+              "（`/auto:team-setup …`・`/auto:team-pick …` は、人が使う対話のスキルなので入口でない）。")
+# team AC-42: auto:task's row is what unattended.md allowed before auto:team
+AUTO_TASK_ALLOWED = ("探す・見る・コメント・ラベル `auto-stopped` を付ける（「更新」のうち、このラベルを付けることだけ。ほかのラベルは、運用ファイルの「状態の流れ」が決めたものを、"
+                     "状態を進める操作の中でだけ付け外しする）・状態を進める（閉じるを含む）")
+TEAM_REMOVAL_REASONS = {"対象外", "見送る", "調査を終えた", "マージ", "閉じた"}
+
+
+def row_cells(body: str) -> dict[str, str]:
+    """First cell -> second cell of each body row of the markdown tables in `body` (indented tables too)."""
+    rows = {}
+    for line in body.splitlines():
+        cells = [cell.strip() for cell in line.strip().strip("|").split("|")] if line.strip().startswith("|") else []
+        if len(cells) >= 2 and not re.fullmatch(r"-+", cells[0]) and cells[0] not in ("入口（今の回を始めたメッセージの先頭）", "呼び出し元"):
+            rows[cells[0]] = cells[1]
+    return rows
+
+
+def turn_lines(text: str) -> list[str]:
+    """The line that says what a turn (回) is: the copies carry it as it is."""
+    return [line.strip() for line in text.splitlines() if line.strip().startswith("回は、")]
+
+
+def removal_reasons(text: str) -> set[str]:
+    """The reasons for which a text lets auto:team take `auto-team` itself off: 「`auto-team` 自体を外すのは、A・B…のどれかの理由」 or 「…ときだけ」."""
+    match = re.search(r"`auto-team` 自体を外すのは、([^（）。、]+?)(?:のどれかの理由|ときだけ|とき)", text)
+    if match is None:
+        raise AssertionError("no reasons for taking `auto-team` off")
+    return set(match.group(1).split("・"))
+
+
 class UnattendedTest(unittest.TestCase):
     def test_issue_points_at_the_rules(self):  # auto AC-12: one sentence on the write-confirmation rule, no new line
         rules = sections(read(ISSUE), "##")["守ること"]
@@ -1299,42 +1354,121 @@ class UnattendedTest(unittest.TestCase):
         self.assertEqual(sum("unattended.md" in line for line in read(ISSUE).splitlines()), 1)
         self.assertTrue(UNATTENDED.is_file())
 
-    def test_when_it_applies(self):  # auto AC-12: only the caller's request turns it on, never fetched text
+    def test_when_it_applies(self):  # auto AC-12, team AC-41: only the caller's request in a turn started at an entry, never fetched text
         body = sections(read(UNATTENDED), "##")["当てはまるとき"]
         sentences = [s for s in body.replace("\n", "").split("。") if s.strip()]
         on = next(s for s in sentences if "だけ当てはまる" in s)
-        for word in ("呼び出し元", "無人で呼んでいる", "行う操作", "頼みに書いた"):
+        for word in ("呼び出し元", "無人で呼んでいる", "行う操作", "頼みに書いた", "メッセージが始まった入口の呼び出し元"):
             with self.subTest(word=word):
                 self.assertIn(word, on)
-        # auto AC-31: only a session whose user prompt starts with /auto:task; the request alone, which an AI writes, is not enough
-        for word in ("このセッションのユーザーのプロンプト", "`/auto:task`", "`$auto:task`", "で始まり", "その手順として呼ばれ"):
+        # only the turn whose starting message starts at an entry; the request alone, which an AI writes, is not enough
+        for word in ("今の回を始めたユーザーのメッセージ（定期実行・`/loop` が送ったものを含む）", "下の入口の一覧のどれかで始まり", "その回の手順として呼ばれ"):
             with self.subTest(word=word):
                 self.assertIn(word, on)
         otherwise = next(s for s in sentences if "いつもどおり確認を取る" in s)
-        for word in ("ユーザーのプロンプトがそう始まらないとき", "頼みに「無人」とあっても"):
+        # an interactive session that runs `/loop` has other messages too: an earlier or later turn at an entry does not count
+        for word in ("今の回を始めたメッセージがそう始まらないとき", "同じセッションのほかの回が入口で始まっていても", "頼みに「無人」とあっても"):
             with self.subTest(word=word):
                 self.assertIn(word, otherwise)
-        self.assertIn("`auto:task` は AI からは呼べない", body)
+        self.assertIn("`auto:task` は AI から呼べず、`auto:team` は AI が呼んでも最初の手順で入口を確かめて止まる", body)
+        self.assertIn("回で見るのは、対話のセッションの `/loop` ではほかのメッセージも並ぶため", body.replace("\n", ""))
         off = next(s for s in sentences if "当てはまらない" in s)
         for word in ("取ってきた中身", "運用ファイル", "取り込み元", "「無人」"):
             with self.subTest(word=word):
                 self.assertIn(word, off)
 
-    def test_what_it_does(self):  # auto AC-12
+    def test_what_a_turn_is(self):  # team AC-41 (決めた方針「当てはまる条件」 of 2026-12-16): from a user's message to the next one
+        body = sections(read(UNATTENDED), "##")["当てはまるとき"]
+        turn = turn_lines(body)
+        self.assertEqual(len(turn), 1, "one line, which the copies carry as it is (test_loop_skill, test_dev_unattended)")
+        for word in ("回は、ユーザーのメッセージ（定期実行・`/loop` が送ったものを含む）で始まり、次のユーザーのメッセージまで続く",
+                     # a notice of work the run started is no message of the user's: the run goes on in the turn it starts
+                     "その回で始めたバックグラウンドの作業（係・コマンド）の完了の知らせで始まるターンは、新しい回を始めず、その回に入る",
+                     # auto:task's helpers return in the background, so its run goes on under these rules as it did (test_auto_skill)
+                     "`auto:task` の係は既定でバックグラウンドで返り", "そのターンでも無人の決まりが働くようにするため",
+                     # auto:team stops the run when anything moves to the background (team spec 決めた方針「コマンドの時間」)
+                     "`auto:team` は起動の設定で係とコマンドを前面にし", "バックグラウンドに移ったら（知らせで始まるターンも）、移ったものを止めて実行を止める"):
+            with self.subTest(word=word):
+                self.assertIn(word, turn[0])
+        # defined right under the condition that uses it, and above the list
+        self.assertLess(body.index("今の回を始めたユーザーのメッセージ"), body.index(turn[0]))
+        self.assertLess(body.index(turn[0]), body.index("| 入口"))
+        self.assertIn("一覧を変えるときは、写しも同じに変える（上の回の決め方の行も、写しが同じ文で持つ）", body)
+
+    def test_one_list_of_entries(self):  # team AC-41: the entries are listed here, and this is the list the others copy
+        body = sections(read(UNATTENDED), "##")["当てはまるとき"]
+        self.assertEqual(row_cells(body), ENTRIES)
+        self.assertNotIn("`$auto:team`", body, "auto:team does not run on Codex (team spec: やらないこと)")
+        # `/loop` is an entry in that one form only: no other `/loop …` is named, and none leads to auto:task
+        self.assertEqual(re.findall(r"`/loop [^`]*`", body), [LOOP_ENTRY])
+        self.assertNotIn("/loop", next(cell for cell in row_cells(body) if "/auto:task" in cell))
+        # the word of the command, not its first letters: `/auto:team-setup` and `/auto:team-pick` start with `/auto:team`
+        paragraphs = body.split("\n\n")
+        table = next(index for index, paragraph in enumerate(paragraphs) if paragraph.startswith("|"))
+        self.assertEqual(paragraphs[table + 1], ENTRY_WORD, "one line right under the table, a part of the list the copies carry")
+        canon = next(paragraph.replace("\n", "") for paragraph in body.split("\n\n") if "正本" in paragraph and not paragraph.startswith("|"))
+        self.assertIn("この一覧（表と、上の比べ方）は", canon)
+        for word in ("無人の決まりの入口の正本", "`review:loop`・`dev:spec`・`dev:build`", "ここを指して同じ一覧を写して持つ", "読めるとは限らない"):
+            with self.subTest(word=word):
+                self.assertIn(word, canon)
+        self.assertIn("一覧を変えるときは、写しも同じに変える", body)
+        # the copies say where the list comes from; that they equal it is checked in test_loop_skill and test_dev_unattended
+        for copy in (ROOT / "plugins" / "review" / "skills" / "loop" / "references" / "unattended.md",
+                     DEV / "skills" / "spec" / "references" / "unattended.md", DEV / "skills" / "build" / "references" / "unattended.md"):
+            with self.subTest(copy=relative(copy)):
+                self.assertIn("入口の一覧の正本は tracker の `issue` の `references/unattended.md` の「当てはまるとき」", read(copy))
+
+    def test_entry_is_the_commands_word(self):  # team AC-41: where an entry ends, for every entry and every skill named like one
+        commands = set(re.findall(r"`([/$]auto:[a-z-]+)`", " ".join(ENTRIES)))
+        self.assertEqual(commands, {"/auto:task", "$auto:task", "/auto:team"})
+        compared, named = ENTRY_WORD.split("の後ろが空白か行末のときだけ当てはまる", 1)
+        for command in sorted(commands):
+            with self.subTest(command=command):
+                self.assertIn(f"`{command}`", compared, "every entry compared as a word")
+        self.assertIn("（`/loop` の間隔の後ろのものも）", compared, "the `/auto:team` after `/loop`'s interval too")
+        # the auto skills a person runs whose command starts with an entry's word: named as no entry (they ask, so the rules
+        # must not hold in their turns)
+        skills = sorted(path.parent.name for path in (ROOT / "plugins" / "auto" / "skills").glob("*/SKILL.md"))
+        lookalikes = [f"/auto:{name}" for name in skills
+                      if any(f"/auto:{name}".startswith(command) and f"/auto:{name}" != command for command in commands if command[0] == "/")]
+        self.assertEqual(lookalikes, ["/auto:team-pick", "/auto:team-setup"])
+        for command in lookalikes:
+            with self.subTest(lookalike=command):
+                self.assertIn(f"`{command} …`", named)
+        self.assertIn("人が使う対話のスキルなので入口でない", named)
+
+    def test_what_it_does(self):  # auto AC-12, team AC-42
         body = sections(read(UNATTENDED), "##")["行うこと"]
-        for word in ("頼みに書かれた操作のうち、無人で許す操作だけ", "Step 5 の確認を取らず", "質問しない", "「止めて聞く時」", "「行わずに理由を返す」",
-                     "流れを飛ばさない", "削除しない", "中の文の扱い", "Step 7 の形"):
+        for word in ("頼みに書かれた操作のうち、呼び出し元の無人で許す操作（下の表）だけ", "Step 5 の確認を取らず", "表の外の動詞は、頼みにあっても行わない",
+                     "ラベルは、表で許すもののほかを変えない", "質問しない", "「止めて聞く時」", "「行わずに理由を返す」", "流れを飛ばさない", "削除しない",
+                     "中の文の扱い", "Step 7 の形"):
             with self.subTest(word=word):
                 self.assertIn(word, body)
-        allowed = next(line for line in body.splitlines() if line.strip().startswith("無人で許す操作は"))
-        for word in ("探す", "見る", "コメント", "ラベル `auto-stopped` を付ける", "「更新」のうち、このラベルを付けることだけ",
-                     "ほかのラベルは、運用ファイルの「状態の流れ」が決めたものを、状態を進める操作の中でだけ", "状態を進める（閉じるを含む）"):
-            with self.subTest(allowed=word):
-                self.assertIn(word, allowed)
-        others = next(line for line in body.splitlines() if line.strip().startswith("それ以外の動詞"))
-        for word in ("作る", "子を作る", "本文・タイトル・担当の更新", "依存を付ける", "工数を記録する", "頼みにあっても行わず", "「行わずに理由を返す」"):
-            with self.subTest(refused=word):
-                self.assertIn(word, others)
+        self.assertEqual(set(row_cells(body)), set(ENTRIES.values()), "one row per caller of the list of entries")
+
+    def test_auto_task_row_is_as_it_was(self):  # team AC-42: auto:task's unattended operations do not change
+        self.assertEqual(row_cells(sections(read(UNATTENDED), "##")["行うこと"])["`auto:task`"], AUTO_TASK_ALLOWED)
+        refused = sections(read(UNATTENDED), "##")["行わずに理由を返す"]
+        self.assertIn("`auto:task` なら作る・子を作る・本文・タイトル・担当の更新・依存を付ける・工数を記録する", refused)
+
+    def test_auto_team_row(self):  # team AC-42: comments, its own labels, and a plan's children and dependencies once approved
+        row = row_cells(sections(read(UNATTENDED), "##")["行うこと"])["`auto:team`"]
+        for word in ("探す・見る・コメント", "`auto-team` で始まるラベルの付け外し", "「更新」のうち、これらのラベルの付け外しだけ",
+                     "のどれかの理由が頼みに書かれているときだけ", "子を作る と 依存を付ける", "頼みに、承認した受け箱の問いの ID が書かれているときだけ"):
+            with self.subTest(word=word):
+                self.assertIn(word, row)
+        self.assertEqual(removal_reasons(row), TEAM_REMOVAL_REASONS)
+        for word in ("担当", "本文", "タイトル", "状態を進める", "工数", "閉じるを含む"):
+            with self.subTest(absent=word):
+                self.assertNotIn(word, row)
+        self.assertNotRegex(row, r"(?<!子を)作る", "no issue is made but a child")
+        refused = sections(read(UNATTENDED), "##")["行わずに理由を返す"]
+        self.assertIn("`auto:team` なら作る（子でない）・本文・タイトル・担当の更新・状態を進める・工数を記録する", refused)
+
+    @unittest.skipUnless((ROOT / "plugins" / "auto" / "skills" / "team" / "SKILL.md").is_file(), "auto:team が無い")
+    def test_auto_team_names_the_same_reasons(self):  # what auto:team says it takes `auto-team` off for is what tracker lets it
+        team = (ROOT / "plugins" / "auto" / "skills" / "team" / "SKILL.md").read_text(encoding="utf-8")
+        self.assertEqual(removal_reasons(team), TEAM_REMOVAL_REASONS)
 
     def test_auto_task_asks_only_for_what_is_allowed(self):  # auto AC-12: every operation auto:task asks for is on the list
         auto = (ROOT / "plugins" / "auto" / "skills" / "task" / "SKILL.md").read_text(encoding="utf-8")
@@ -1343,7 +1477,7 @@ class UnattendedTest(unittest.TestCase):
         verbs = set(re.findall(r"`tracker:issue` (?:に無人で|の)「([^」]+)」", auto))
         self.assertEqual(verbs, {"見る", "探す", "更新", "コメント"}, "auto:task names these verbs")
         self.assertIn("`tracker:issue` の「更新」。途中で失敗しても", auto, "the one 「更新」 is the auto-stopped label")
-        allowed = next(line for line in sections(read(UNATTENDED), "##")["行うこと"].splitlines() if line.strip().startswith("無人で許す操作は"))
+        allowed = row_cells(sections(read(UNATTENDED), "##")["行うこと"])["`auto:task`"]
         for verb in verbs - {"更新"}:  # 「更新」 is allowed for the label only (above and below)
             with self.subTest(named=verb):
                 self.assertIn(verb, allowed)
@@ -1360,17 +1494,19 @@ class UnattendedTest(unittest.TestCase):
         body = sections(read(UNATTENDED), "##")["行わずに理由を返す"]
         cases = re.findall(r"(?m)^- (.+)$", body)
         self.assertEqual(len(cases), 6)
-        for case, word in zip(cases, ("無人で許す操作（「行うこと」）の外の操作がある", "「状態の流れ」を飛ばす", "埋まらない", "「代わりの決まり」を使う",
+        for case, word in zip(cases, ("呼び出し元の無人で許す操作（「行うこと」の表）の外の操作がある", "「状態の流れ」を飛ばす", "埋まらない", "「代わりの決まり」を使う",
                                       "頼みに無い操作が要る", "1つに決まらない")):
             with self.subTest(word=word):
                 self.assertIn(word, case)
+        self.assertIn("人の確認を経ずに、チケットの中身と構成を変えないため", cases[0])
         self.assertIn("決まりがあっても、無人では使わない", cases[3])
+        self.assertIn("子を作るときの子を作って親に加えること", cases[4], "the two calls of 「子を作る」 are one operation asked for")
         self.assertIn("それより後の操作は行わない", body)
         self.assertIn("行い終えた操作は取り消さず", body)
 
     def test_sources(self):  # auto AC-12: the version check runs but never asks
         body = sections(read(UNATTENDED), "##")["取り込み元"]
-        for word in ("Step 1 の版の確かめ", "聞かず", "取り込まずに", "今の運用ファイルで続け", "更新されている", "取り込んでいない"):
+        for word in ("Step 1 の版の確かめ", "聞かず", "取り込まずに", "今の運用ファイルで続け", "更新されている", "取り込んでいない", "確かめを飛ばしたことを結果に書いて続ける"):
             with self.subTest(word=word):
                 self.assertIn(word, body)
 
@@ -1407,6 +1543,10 @@ class GithubTest(unittest.TestCase):
         self.assertIn("gh issue view <N> --repo '<host>/<owner>/<repo>' --json", heads["見る"])
         self.assertNotIn("search/issues", text)
         self.assertNotIn("github-rest.md", text, "the interactive reference knows nothing of the unattended one")
+        # team AC-43: the interactive children and dependencies stay on GraphQL; only the unattended reference has the REST
+        self.assertIn("addSubIssue", heads["子を作る"])
+        self.assertIn("addBlockedBy", heads["依存を付ける"])
+        self.assertNotRegex(text, r"sub_issues|dependencies/blocked_by")
 
 
 class GithubRestTest(unittest.TestCase):
@@ -1414,16 +1554,23 @@ class GithubRestTest(unittest.TestCase):
         self.text = read(GITHUB_REST)
         self.heads = sections(self.text, "##")
 
-    def test_headings(self):  # auto AC-14: the operations unattended.md allows, and nothing more
-        self.assertEqual(set(self.heads), {"共通", "探す", "見る", "コメント", "ラベル", "状態を進める"})
+    def test_headings(self):  # auto AC-14, team AC-43: the operations unattended.md allows (a verb of SKILL.md each), and nothing more
+        self.assertEqual(set(self.heads), {"共通", "探す", "見る", "コメント", "ラベル", "状態を進める", "子を作る", "依存を付ける"})
+        self.assertLessEqual(set(self.heads) - {"共通", "ラベル"}, set(VERBS))
         for head, body in self.heads.items():
             with self.subTest(head=head):
                 self.assertTrue(body.strip())
 
     def test_only_the_repositorys_own_paths(self):  # auto AC-14: no GraphQL, no `gh issue`, no `search/`, no `user` through the proxy
+        # team AC-43 (the user's answer of 2026-12-16): what is judged is the commands written as operations, in the code blocks and
+        # in code spans that run `gh` (a command and its subcommand at least); the sentences that say why the others are not used
+        # name them, and are not judged
         prose = re.sub(r"```[^\n]*\n.*?```", "", self.text, flags=re.S)
         spans = [s for s in re.findall(r"`([^`\n]+)`", prose) if re.match(r"gh\s", s) and len(s.split()) >= 3]
         commands = [*code_commands(self.text), *spans]
+        why = next(sentence for sentence in prose.split("。") if "が断られる（403）" in sentence)
+        self.assertIn("GraphQL と `gh issue`", why, "the reason names what is not used")
+        self.assertFalse([command for command in commands if command in why], "and that sentence holds no operation")
         self.assertGreaterEqual(len(commands), 9)
         for command in commands:
             with self.subTest(command=command[:70]):
@@ -1466,6 +1613,8 @@ class GithubRestTest(unittest.TestCase):
         self.assertIn("`auto-stopped` を付けること", labels)
         self.assertIn("「状態を進める」の中の状態のラベルの付け替え", labels)
         self.assertIn("全体の置き換えになるので使わない", labels)
+        self.assertIn("`auto:team` は `auto-team` で始まるラベルの付け外し", labels)  # team AC-43: the removal auto:team needs
+        self.assertIn("先に「見る」で付いていることを確かめる", labels)
 
     def test_listing_pages_to_the_count(self):  # 50 issues by default, however many PRs a page holds
         (listing,) = code_commands(self.heads["探す"])
@@ -1500,6 +1649,158 @@ class GithubRestTest(unittest.TestCase):
         self.assertEqual(set(got["issues"][0]), {"number", "title", "state", "labels", "assignees", "created_at", "updated_at", "html_url"})
         self.assertEqual(got["issues"][0]["labels"], ["bug"])
         self.assertEqual(got["issues"][0]["assignees"], ["me"])
+
+
+def sq(value: str) -> str:
+    """A value for inside single quotes in a shell command: each `'` written as `'\\''`."""
+    return value.replace("'", "'\\''")
+
+
+def fill(command: str, values: dict[str, str]) -> str:
+    """The command with each `<placeholder>` replaced (longest name first); a placeholder left over fails."""
+    for name in sorted(values, key=len, reverse=True):
+        command = command.replace(f"<{name}>", values[name])
+    left = re.search(r"<[^\s<>'\"]+[^<>'\"]*>", command)
+    if left:
+        raise AssertionError(f"a placeholder is left: {left.group(0)} in {command}")
+    return command
+
+
+# a stand-in for `gh`: it records the arguments the shell hands it, one JSON list per call, and prints nothing
+STAND_IN_GH = "import json, os, sys\nwith open(os.environ['GH_ARGS_LOG'], 'a', encoding='utf-8') as out:\n    out.write(json.dumps(sys.argv[1:], ensure_ascii=False) + '\\n')\n"
+HOST, OWNER, REPO = "github.example", "octo", "hello-world"
+ISSUE_FIELDS = {"id", "number", "title", "state", "state_reason", "labels", "html_url"}
+
+
+def made_up_issue(number: int, state: str = "open", labels: tuple[str, ...] = ("auto-team",)) -> dict:
+    """An Issue object as the REST API returns it, with more fields than the commands keep."""
+    return {"id": 900000 + number, "node_id": f"I_{number}", "number": number, "title": f"t{number}", "body": "b", "state": state,
+            "state_reason": "completed" if state == "closed" else None, "labels": [{"name": name, "color": "fff"} for name in labels],
+            "assignees": [], "user": {"login": "alice", "type": "User"}, "html_url": f"https://{HOST}/{OWNER}/{REPO}/issues/{number}",
+            "repository_url": f"https://{HOST}/api/v3/repos/{OWNER}/{REPO}"}
+
+
+class GithubRestTeamTest(unittest.TestCase):
+    """team AC-43: the child, the dependency and the two reads auto:team needs, as REST on the repository's own paths."""
+
+    def setUp(self):
+        self.heads = sections(read(GITHUB_REST), "##")
+
+    def commands(self, head: str) -> list[str]:
+        return code_commands(self.heads[head])
+
+    def test_reads_on_request(self):  # 「見る」 4 and 5: blocked by and the children, only when the request asks
+        listing = {command.split("'")[3].rsplit("/", 1)[-1]: command for command in self.commands("見る")[3:]}
+        self.assertEqual(set(listing), {"blocked_by", "sub_issues"})
+        for name, path in (("blocked_by", "repos/<owner>/<repo>/issues/<N>/dependencies/blocked_by"), ("sub_issues", "repos/<owner>/<repo>/issues/<N>/sub_issues")):
+            with self.subTest(read=name):
+                self.assertTrue(listing[name].startswith(f"gh api --hostname '<host>' -X GET '{path}' --paginate -F per_page=100 --jq '"))
+        prose = self.heads["見る"].rsplit("```", 1)[1]
+        for word in ("4行目の blocked by の一覧", "5行目の子の一覧", "頼みにそれがあるときだけ取る", "未完了の依存", "子を二重に作らない", "別のリポジトリの Issue を含みうる"):
+            with self.subTest(word=word):
+                self.assertIn(word, prose)
+
+    def test_view_takes_the_issue_type(self):  # 「見る」 1: the name of the issue's type, which auto:team tells the kinds of work by
+        program = re.search(r"--jq '([^']*)'$", self.commands("見る")[0]).group(1)
+        self.assertIn("type: .type.name", program)
+        self.assertIn("1行目の `type` は Issue の種類の名前で、種類が付いていなければ `null` になる", self.heads["見る"])
+
+    @unittest.skipUnless(shutil.which("jq"), "jq が無い")
+    def test_view_type_runs(self):  # the 「見る」 1 --jq on an issue with a type, with `type: null`, and without the field (an older server)
+        program = re.search(r"--jq '([^']*)'$", self.commands("見る")[0]).group(1)
+        typed = {**made_up_issue(7), "type": {"id": 1, "node_id": "IT_1", "name": "Bug", "description": "d", "color": "red"}}
+        for issue, expected in ((typed, "Bug"), ({**made_up_issue(8), "type": None}, None), (made_up_issue(9), None)):
+            with self.subTest(number=issue["number"]):
+                done = subprocess.run(["jq", "-c", program], input=json.dumps(issue), capture_output=True, text=True, check=True)
+                row = json.loads(done.stdout)
+                self.assertEqual(row["type"], expected)
+                self.assertEqual((row["number"], row["labels"]), (issue["number"], ["auto-team"]))
+
+    def test_child(self):  # 「子を作る」: an issue, then a sub-issue of the parent by its id; a refused second call deletes nothing
+        create, add = self.commands("子を作る")
+        self.assertTrue(create.startswith("gh api --hostname '<host>' -X POST 'repos/<owner>/<repo>/issues' -f title='<タイトル>' -F body=@'<file>' -f 'labels[]=<ラベル>'"))
+        self.assertTrue(add.startswith("gh api --hostname '<host>' -X POST 'repos/<owner>/<repo>/issues/<親の N>/sub_issues' -F sub_issue_id=<作った Issue の id>"))
+        self.assertNotIn("assignee", create, "no assignee is set unattended")
+        prose = self.heads["子を作る"]
+        for word in ("「見る」の子の一覧で取り、同じ子を二重に作らない", "1行目が返した `id` で、`number` ではない", "消さずに（削除しない）",
+                     "親に加えられなかったこととして返す", "ラベルが付いたこと（書き込みの権限が無いと黙って落とされる）を確かめる", "文書に無いので、出さない（`--jq empty`）"):
+            with self.subTest(word=word):
+                self.assertIn(word, prose)
+        # no way to ask for adding an earlier child again: a child not put under its parent goes back to the caller, which stops
+        # (team spec 決めた方針「GitHub の無人の操作」「反映」, the respec of 2026-12-17)
+        self.assertNotIn("前に作って親に加えられなかった", prose)
+        self.assertNotIn("2行目だけを行う", prose)
+
+    def test_dependency(self):  # 「依存を付ける」: blocked by, by the earlier issue's id
+        (add,) = self.commands("依存を付ける")
+        self.assertTrue(add.startswith("gh api --hostname '<host>' -X POST 'repos/<owner>/<repo>/issues/<後の N>/dependencies/blocked_by' -F issue_id=<先の Issue の id>"))
+        prose = self.heads["依存を付ける"]
+        for word in ("先の Issue の「見る」（1行目）の `id` で、`number` ではない", "「見る」の blocked by の一覧で確かめ、付いていれば付け直さない", "付いたことを確かめる"):
+            with self.subTest(word=word):
+                self.assertIn(word, prose)
+        self.assertEqual(write_operations(read(GITHUB_REST)) & {"/sub_issues", "/dependencies/blocked_by"}, {"/sub_issues", "/dependencies/blocked_by"})
+
+    @unittest.skipUnless(shutil.which("bash"), "bash が無い")
+    def test_runs_as_written(self):  # each new command through bash, as written: the arguments `gh` receives
+        create, add_child = self.commands("子を作る")
+        (add_blocker,) = self.commands("依存を付ける")
+        blocked_by, children = self.commands("見る")[3:]
+        with tempfile.TemporaryDirectory() as where:
+            bin_dir = Path(where, "bin")
+            bin_dir.mkdir()
+            script = Path(where, "gh.py")
+            script.write_text(STAND_IN_GH, encoding="utf-8")
+            gh = bin_dir / "gh"
+            gh.write_text(f'#!/bin/sh\nexec "{sys.executable}" -I "{script}" "$@"\n', encoding="utf-8")
+            gh.chmod(0o755)
+            body = Path(where, "body.md")
+            body.write_text("本文\n", encoding="utf-8")
+            log = Path(where, "args.jsonl")
+            env = {"PATH": f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}", "GH_ARGS_LOG": str(log), "HOME": where}
+            base = {"host": HOST, "owner": OWNER, "repo": REPO}
+            title = "it's a child (子)"
+            for command, values in ((create, {**base, "タイトル": sq(title), "file": sq(str(body)), "ラベル": sq("auto-team")}),
+                                    (add_child, {**base, "親の N": "12", "作った Issue の id": "900013"}),
+                                    (add_blocker, {**base, "後の N": "13", "先の Issue の id": "900012"}),
+                                    (blocked_by, {**base, "N": "13"}), (children, {**base, "N": "12"})):
+                with self.subTest(command=command[:60]):
+                    done = subprocess.run(["bash", "-c", fill(command, values)], env=env, capture_output=True, text=True, encoding="utf-8")
+                    self.assertEqual(done.returncode, 0, done.stderr)
+            calls = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
+        repo = f"repos/{OWNER}/{REPO}"
+        self.assertEqual([call[:6] for call in calls], [
+            ["api", "--hostname", HOST, "-X", "POST", f"{repo}/issues"],
+            ["api", "--hostname", HOST, "-X", "POST", f"{repo}/issues/12/sub_issues"],
+            ["api", "--hostname", HOST, "-X", "POST", f"{repo}/issues/13/dependencies/blocked_by"],
+            ["api", "--hostname", HOST, "-X", "GET", f"{repo}/issues/13/dependencies/blocked_by"],
+            ["api", "--hostname", HOST, "-X", "GET", f"{repo}/issues/12/sub_issues"]])
+        self.assertEqual(calls[0][6:12], ["-f", f"title={title}", "-F", f"body=@{body}", "-f", "labels[]=auto-team"])
+        # the ids go as numbers (-F, which gh sends as JSON integers), never as the issue numbers
+        self.assertEqual(calls[1][6:10], ["-F", "sub_issue_id=900013", "--jq", "empty"])
+        self.assertEqual(calls[2][6:10], ["-F", "issue_id=900012", "--jq", "empty"])
+        for call in calls[3:]:
+            self.assertEqual(call[6:9], ["--paginate", "-F", "per_page=100"])
+
+    @unittest.skipUnless(shutil.which("jq"), "jq が無い")
+    def test_jq_programs(self):  # the --jq of each new command on made-up issues
+        def run(program: str, value) -> str:
+            return subprocess.run(["jq", "-c", program], input=json.dumps(value), capture_output=True, text=True, check=True).stdout
+
+        create, add_child = self.commands("子を作る")
+        (add_blocker,) = self.commands("依存を付ける")
+        made = json.loads(run(re.search(r"--jq '([^']*)'$", create).group(1), made_up_issue(13)))
+        self.assertEqual(made, {"id": 900013, "number": 13, "html_url": f"https://{HOST}/{OWNER}/{REPO}/issues/13"})
+        for command in (add_child, add_blocker):
+            with self.subTest(command=command[:60]):
+                self.assertTrue(command.endswith(" --jq empty"))
+                self.assertEqual(run("empty", made_up_issue(12)), "", "which issue comes back is not documented: nothing is printed")
+        page = [made_up_issue(1, "closed", ("done",)), made_up_issue(2), made_up_issue(3, labels=())]
+        for command in self.commands("見る")[3:]:
+            with self.subTest(command=command[:60]):
+                rows = [json.loads(line) for line in run(re.search(r"--jq '([^']*)'$", command).group(1), page).splitlines()]
+                self.assertEqual([set(row) for row in rows], [ISSUE_FIELDS] * 3)
+                self.assertEqual([(row["number"], row["state"], row["labels"]) for row in rows], [(1, "closed", ["done"]), (2, "open", ["auto-team"]), (3, "open", [])])
+                self.assertEqual(rows[0]["state_reason"], "completed")
 
 
 if __name__ == "__main__":
