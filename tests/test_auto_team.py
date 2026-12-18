@@ -50,7 +50,7 @@ LIMITS = {TEAM / "SKILL.md": 400, TEAM_SETUP / "SKILL.md": 220, TEAM_PICK / "SKI
 REFERENCE_LIMIT = 150
 # AC-22: what no code block of team may hold
 FORBIDDEN = ("--force", "git push -f", "+refs", "--admin", "--no-verify", "git reset --hard", "git rebase", "gh pr merge")
-VERSIONS = {"auto": "0.5.0", "tracker": "0.9.0", "review": "0.10.0", "dev": "0.8.0"}  # AC-2
+VERSIONS = {"auto": "0.5.1", "tracker": "0.9.0", "review": "0.10.0", "dev": "0.8.0"}  # AC-2
 # AC-13: the general names of issue types the skill may name (no organization's own names)
 GENERAL_TYPES = "Bug・Defect・バグ・不具合 → 不具合、Story・Feature・ストーリー・機能 → 機能、Spike・Research・調査 → 調査"
 CONTRACT_SECTIONS = ("起動するディレクトリ", "クラウドで動かせるフェーズ", "成果物の残し方", "PR の作り方", "動作確認の方法", "作業ツリーの準備",
@@ -863,6 +863,15 @@ class FlowTest(unittest.TestCase):
         self.assertIn("`auto:team` が Step 1 で設定の誤りとして実行を止めること", flat(SETUP))
         self.assertIn("contract.md の「無人で動くときの約束」の6つを守っているか", flat(SETUP))
         self.assertNotRegex(flat(SETUP + FLOW), r"約束」の[1-5]つを")  # the count is said once more nowhere
+
+    def test_the_setup_chooses_or_creates_an_inbox(self):  # team-setup 「受け箱」: pick a box, or create one through inbox:setup
+        inbox = flat(SETUP.split("- **受け箱**（`inbox`）")[1].split("\n- **")[0])
+        assert_order(self, inbox, "`boxes` の名前（`default` を推奨）・`新しく作る`・`書かない`",
+                     "設定が無い・読めない・`boxes` が空なら、案は `新しく作る`（推奨）・`書かない` にする",
+                     "その名前を渡して `inbox:setup` スキルを呼び", "受け箱の設定を読み直し、`boxes` にその名前があればそれを `inbox` の値にする",
+                     "作られなかった（止めた・失敗した・`boxes` に無い）なら", "残った案（今ある名前・`書かない`）で聞き直す")
+        self.assertNotIn("受け箱を作ってから続けるよう伝え", inbox)
+        self.assertIn("人が `新しく作る` を選んだときの受け箱で、`inbox:setup` を呼んで作る", flat(sections(SETUP)["守ること"]))
 
     def test_spec_approval(self):  # AC-24
         approval = labeled(sections(FLOW)["要件・設計"], "仕様書の承認")

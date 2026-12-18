@@ -1,6 +1,6 @@
 {
   "name": "auto",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "description": "Pick your small tickets from a scheduled run and take them unattended to a merged PR, stopping only for decisions that are hard to change later; take the team's tickets labeled auto-team unattended from plan and design to a Draft PR with on-device evidence and review fixes, leaving the decisions it cannot make in the inbox; set where it notifies and which accounts it uses, per machine and per repository; set up the team runs and pick the tickets to hand over",
   "author": { "name": "ShotaIuchi" },
   "skills": "./skills/"
