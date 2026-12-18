@@ -473,12 +473,12 @@ class SetupChoicesTest(unittest.TestCase):
         assert_words(self, notice, ("試しの通知を送るかを「選択式の質問」で聞く", "`送る` を選んだときだけ", "`送らない` を選んだか、答えが無ければ送らない"))
         self.assertEqual(re.findall(r"`(送る|送らない)`", notice.split("試しの通知を送るかを", 1)[1].split("。", 1)[0]), ["送る", "送らない"])
 
-    def test_the_version(self):  # setup-choices AC-9, slack-flow AC-9 (0.5.0: docs/specs/2026-12-11-auto-team.md AC-2; 0.5.1: team-setup creates an inbox)
+    def test_the_version(self):  # setup-choices AC-9, slack-flow AC-9 (0.5.0: docs/specs/2026-12-11-auto-team.md AC-2; 0.5.1: team-setup creates an inbox; 0.5.2: team-setup explains its questions)
         self.assertLessEqual(len(SETUP.splitlines()), SETUP_LINES)
         for kind in (".claude-plugin", ".codex-plugin"):
             with self.subTest(kind=kind):
-                self.assertEqual(load(AUTO / kind / "plugin.json")["version"], "0.5.1")
-        self.assertRegex(README, r"(?m)^\| \[auto\]\(plugins/auto\) \| 0\.5\.1 \| `task` \|")
+                self.assertEqual(load(AUTO / kind / "plugin.json")["version"], "0.5.2")
+        self.assertRegex(README, r"(?m)^\| \[auto\]\(plugins/auto\) \| 0\.5\.2 \| `task` \|")
 
 
 class SlackFlowTest(unittest.TestCase):
