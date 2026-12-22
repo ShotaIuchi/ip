@@ -1,20 +1,16 @@
 #!/usr/bin/env bash
-# auto:task と auto:team の設定を読むスクリプト（../references/settings.md の「スクリプト」）。
+# auto:task の設定を読むスクリプト（../references/settings.md の「スクリプト」）。
 # 決まり（置き場所・ファイルの形・優先順・値の確かめ）は settings.md に言葉で書いてあり、ここはそれを動かす1か所である。
 #
-#   bash -p settings.sh [--skill task|team] [--lines] [--setup-pc] [--draft pc|repo <ファイル>] [--no-required] -- [<引数の名前> <引数の値>]...
+#   bash -p settings.sh [--lines] [--setup-pc] [--draft pc|repo <ファイル>] -- [<引数の名前> <引数の値>]...
 #
 # 作業中のリポジトリのディレクトリで走らせる（`origin` からリポジトリごとの置き場所を決めるため）。-p（privileged）は、利用者のシェルの
 # 設定（BASH_ENV・環境から来る関数・SHELLOPTS）でこのスクリプトの振る舞いを変えないため。付いていなければ呼び方の誤りにする。
-#   --skill <スキル>         どのスキルの設定か（task か team。無ければ task）。置き場所・見出し・環境変数の接頭辞・項目が変わる
 #   --lines                 読んだ設定ファイルの行を、URL らしい値を伏せて出す（auto:setup が今のファイルを見せるため）
 #   --setup-pc              auto:setup が PC 全体の段を書く。origin からパスを作れなくても、リポジトリごとの設定ファイルを探さない
 #   --draft <段> <ファイル>  その段（pc か repo）の設定ファイルが無いか読めるとき、その代わりに下書きのファイルを読む（auto:setup が
 #                           書く前に確かめるため。読めない段は誤りのまま）。出力の files は、下書きでなく設定ファイルそのものの状態
-#   --no-required           必須の項目（auto:team の run）がどの段にも無くても誤りにしない（auto:team-setup が、走らせるときの
-#                           引数に任せる項目のある設定を、今の値を見せて確かめるため）
-#   -- の後                 スキルに与えられた引数を、名前（-- を付けたまま）と値の2つずつ並べる（値の無い引数は空の値）
-# auto:setup と書いた所は、auto:team では auto:team-setup である。
+#   -- の後                 auto:task に与えられた引数を、名前（-- を付けたまま）と値の2つずつ並べる（値の無い引数は空の値）
 #
 # 出力は1つの JSON。終了コードは、0 が誤り無し、10 が設定の誤りあり（errors）、11 が jq 1.6 以上が無い（出力は無い）、
 # 2 が呼び方の誤り（出力は無い）。ほか（jq 自身の失敗など）も、出力の無いこのスクリプトの失敗。10・11 は jq が自分では使わない番号にする。
@@ -42,17 +38,11 @@ usage() {
 
 # ---- 呼び方 ----
 case $- in *p*) ;; *) usage 'bash -p で走らせる（settings.md の「スクリプト」）' ;; esac
-skill=task lines=false setup_pc=false draft_tier='' draft_file='' no_required=false
+lines=false setup_pc=false draft_tier='' draft_file=''
 while [ $# -gt 0 ]; do
   case $1 in
-    --skill)
-      # 名前はスキルの表（下）を読んだ後で確かめる。無いか表に無ければ、呼び方の誤り
-      skill=${2-}
-      [ $# -lt 2 ] || shift
-      shift ;;
     --lines) lines=true; shift ;;
     --setup-pc) setup_pc=true; shift ;;
-    --no-required) no_required=true; shift ;;
     --draft)
       [ $# -ge 3 ] || usage '--draft には段（pc か repo）とファイルを渡す'
       case $2 in pc | repo) ;; *) usage '--draft の段は pc か repo' ;; esac
@@ -60,26 +50,10 @@ while [ $# -gt 0 ]; do
       draft_tier=$2 draft_file=$3
       shift 3 ;;
     --) shift; break ;;
-    *) usage '-- の前は --skill・--lines・--setup-pc・--draft・--no-required だけ（スキルの引数は -- の後に書く）' ;;
+    *) usage '-- の前は --lines・--setup-pc・--draft だけ（auto:task の引数は -- の後に書く）' ;;
   esac
 done
 [ $(($# % 2)) -eq 0 ] || usage '-- の後は、引数の名前と値を2つずつ並べる'
-
-# スキルの表: スキルごとに変わる値（settings.md の冒頭の表）を、1行に1つのスキルで、名前・置き場所のディレクトリの名前・それを
-# 大文字小文字を区別せずに拾う glob・環境変数の接頭辞・見出し（行の残り）の順に置く。項目とその形は、下の jq の shapes。
-# 今のスキルの値のほかに、すべてのスキルの環境変数の接頭辞（prefixes）を集める: slack-webhook-env には、どのスキルの設定の環境変数の
-# 名前も書けない（同じ PC で両方のスキルを動かすとき、片方の Webhook の名前がもう片方の設定の環境変数と重ならないため）
-place='' known='' prefixes=''
-while IFS=' ' read -r name dir glob start title; do
-  known=$known${known:+ か }$name prefixes=$prefixes${prefixes:+ }$start
-  if [ "$name" = "$skill" ]; then
-    place=$dir twin=$glob prefix=$start heading=$title
-  fi
-done <<'SKILLS'
-task ip-auto [iI][pP]-[aA][uU][tT][oO] AUTO_TASK_ # auto:task の設定
-team ip-auto-team [iI][pP]-[aA][uU][tT][oO]-[tT][eE][aA][mM] AUTO_TEAM_ # auto:team の設定
-SKILLS
-[ -n "$place" ] || usage "--skill は $known"
 
 # jq 1.6 以上（--rawfile・$ARGS）が要る。無いか古ければ、設定の誤りと見分けられる終了コード 11 で終える
 HOME=/dev/null jq -n --rawfile t /dev/null '$ARGS' >/dev/null 2>&1 || { printf 'settings.sh: %s\n' 'jq 1.6 以上が要る（無いか、古い）' >&2; exit 11; }
@@ -104,7 +78,7 @@ repository=$(git remote get-url origin 2>/dev/null | HOME=/dev/null jq -Rrs "$or
 # ---- 段ごとの状態 ----
 # none: 無い / ok: 読む / draft: 下書きを読む / 読めない段（設定の誤り）: dir・file・others・unsearchable・cased・uncased
 # pc_file・repo_file は段の設定ファイル（auto:setup が書く先でもある。パスを作れなければ repo_file は空）
-base=$HOME/.config/$place
+base=$HOME/.config/ip-auto
 pc_file=$base/config.md repo_file=''
 pc_state=none pc_at='' repo_state=none repo_at=''
 
@@ -145,7 +119,7 @@ if [ -n "$repository" ]; then
 elif [ "$draft_tier" = repo ]; then
   usage 'origin から <host>/<owner>/<repo> を作れないので、リポジトリごとの段の下書きは確かめられない'
 elif ! $setup_pc; then
-  # パスを作れない: 置き場所（~/.config/ip-auto など）の下にリポジトリごとの設定ファイルが1つでもあれば、どれがこのリポジトリのものか分からないので、
+  # パスを作れない: ~/.config/ip-auto の下にリポジトリごとの設定ファイルが1つでもあれば、どれがこのリポジトリのものか分からないので、
   # リポジトリごとの段を読めない段とする（そのリポジトリの設定があるのに、黙って PC 全体の送り先に送らないため）。リンクもたどる
   for dir in "$HOME/.config" "$base"; do
     if blocked "$dir"; then
@@ -165,18 +139,17 @@ fi
 
 # 段のパスと大文字小文字だけが違う設定ファイル（手で書いた Config.md・<Owner>/<Repo>.md、IP-Auto の下のものなど）は、大文字小文字を区別
 # しない macOS では読み、区別する Linux では読まずに黙って次の段に戻るので、どちらの段でも、どちらでも読めない段とする。
-# ~/.config の中は、名前が大文字小文字を除いて置き場所（ip-auto など）のものだけをシェルの glob（$twin）で拾い（ほかのものを find で
-# 開かない）、その下は名前が大文字小文字を除いても合わないディレクトリに入らない（host・owner・repo は [a-z0-9._-] だけなので、find の
-# パターンの特殊文字は入らない）
-case_twin() {  # $1 段、$2 置き場所からのパス（小文字）
-  local tier=$1 want=./$place/$2 rest=$2 at=./$place depth=1 found
-  local -a keep=(! -ipath "./$place") starts
+# ~/.config の中は、名前が大文字小文字を除いて ip-auto のものだけをシェルの glob で拾い（ほかのものを find で開かない）、その下は名前が
+# 大文字小文字を除いても合わないディレクトリに入らない（host・owner・repo は [a-z0-9._-] だけなので、find のパターンの特殊文字は入らない）
+case_twin() {  # $1 段、$2 ip-auto からのパス（小文字）
+  local tier=$1 want=./ip-auto/$2 rest=$2 at=./ip-auto depth=1 found
+  local -a keep=(! -ipath ./ip-auto) starts
   [ -d "$HOME/.config" ] || return 0
   while [ "$rest" != "${rest#*/}" ]; do
     at=$at/${rest%%/*} rest=${rest#*/} depth=$((depth + 1))
     keep+=(! -ipath "$at")
   done
-  if ! found=$(cd "$HOME/.config" 2>/dev/null && shopt -s nullglob && starts=(./$twin) \
+  if ! found=$(cd "$HOME/.config" 2>/dev/null && shopt -s nullglob && starts=(./[iI][pP]-[aA][uU][tT][oO]) \
       && { [ ${#starts[@]} -eq 0 ] || find -L "${starts[@]}" -maxdepth $depth "${keep[@]}" ! -ipath "$want" -prune \
         -o -ipath "$want" ! -path "$want" -print 2>/dev/null; }); then
     printf -v "${tier}_state" '%s' uncased
@@ -245,8 +218,7 @@ fi
 
 # ---- 値の確かめ（jq に渡す）----
 args=(--arg home "$HOME" --arg repository "$repository" --arg form "$webhook_form" --argjson lines "$lines" --argjson setup_pc "$setup_pc"
-  --argjson no_required "$no_required" --argjson count $(($# / 2)) --arg skill "$skill" --arg place "$place" --arg heading "$heading"
-  --arg prefix "$prefix" --arg prefixes "$prefixes")
+  --argjson count $(($# / 2)))
 for tier in repo pc; do
   state_name=${tier}_state at_name=${tier}_at file_name=${tier}_file write_name=${tier}_write print_name=${tier}_print
   real_name=${tier}_real hard_name=${tier}_hard
@@ -263,77 +235,46 @@ while [ $# -gt 0 ]; do
 done
 
 IFS= read -r -d '' program <<'JQ'
-# ---- 値の形（settings.md の「値の確かめ」）。項目はスキルごとにこの順で、各スキルの SKILL.md の引数の表と同じ ----
+# ---- 値の形（settings.md の「値の確かめ」）。項目はこの順で、SKILL.md の「引数」の表と同じ ----
 def login: "[A-Za-z0-9](?:[A-Za-z0-9_-]{0,37}[A-Za-z0-9])?";  # GitHub のログイン名（英数字と、途中の - と _ の39字まで）
-# Webhook の環境変数に使えない名前（BASH・ZSH・GIT_ と設定の接頭辞（どのスキルのものも）で始まるものは hook_name の中で別に外す）。
-# 外すとシェル・git・gh・push が壊れる名前、zsh で unset が失敗する読み取り専用の名前（ARGC など）、外すと fetch・push の行き先か
-# git・gpg の利用者の設定が変わる名前。小文字の http_proxy などは名前の形（大文字）で外れる
+# Webhook の環境変数に使えない名前（BASH・ZSH・GIT_・AUTO_TASK_ で始まるものは shapes の中で別に外す）。外すとシェル・git・gh・push が
+# 壊れる名前、zsh で unset が失敗する読み取り専用の名前（ARGC など）、外すと fetch・push の行き先か git・gpg の利用者の設定が変わる名前。
+# 小文字の http_proxy などは名前の形（大文字）で外れる
 def reserved: "(?:PATH|HOME|IFS|PWD|OLDPWD|PPID|UID|EUID|GID|EGID|SHELLOPTS|GH_TOKEN|GITHUB_TOKEN|GH_ENTERPRISE_TOKEN"
   + "|GITHUB_ENTERPRISE_TOKEN|SSH_AUTH_SOCK|ARGC|HISTCMD|LINENO|TTYIDLE|HTTP_PROXY|HTTPS_PROXY|ALL_PROXY|NO_PROXY"
   + "|XDG_CONFIG_HOME|GNUPGHOME)";
-def sentence: "\\S(?:.*\\S)?";  # 前後に空白の無い文
-def channel: "none|webhook|slack:(?:#?[\\p{Ll}\\p{Lo}\\p{Lm}0-9_-]{1,80}|[CDG][0-9A-Z]+)";  # チャンネルは名前か ID
-# コマンドに入れる名前なので、シェルに解釈される文字を入れない。外すとシェル・git・gh・push が壊れるか unset が失敗する名前と、
-# 設定の環境変数（どのスキルの接頭辞のものも）は使えない（settings.md の「値の確かめ」）
-def prefixes: $prefixes | split(" ");  # すべてのスキルの環境変数の接頭辞（スキルの表の順）
-def hook_name: "(?!\(reserved)\\z|BASH|ZSH|GIT_|\(prefixes | join("|")))[A-Z_][A-Z0-9_]*";
-def bots: "\(login)(?:\\[bot\\])?(?:,\(login)(?:\\[bot\\])?)*";
-def positive: "[1-9][0-9]*";
-# 受け箱（inbox プラグイン）の URL。秘密でなく課題のコメントにも書くので、inbox の値に限り「URL らしい値」でも使える（下の ok）
-def inbox_url: "https://claude\\.ai/artifact/[A-Za-z0-9_-]+";
-# 受け箱の名前: 40 字まで、前後と続けての空白・制御などの見えない文字・` < > & を入れない（inbox の通知が変えない文字だけ）
-def inbox_name: "(?=.{1,40}\\z)[^\\s`<>&\\p{C}](?:[^\\s`<>&\\p{C}]| (?! ))*(?<! )";
-def task_shapes: {
-  "pick": sentence,
-  "notify": channel,
-  "slack-workspace": sentence,
-  "slack-webhook-env": hook_name,
+def shapes: {
+  "pick": "\\S(?:.*\\S)?",  # 前後に空白の無い文
+  "notify": "none|webhook|slack:(?:#?[\\p{Ll}\\p{Lo}\\p{Lm}0-9_-]{1,80}|[CDG][0-9A-Z]+)",  # チャンネルは名前か ID
+  "slack-workspace": "\\S(?:.*\\S)?",
+  # コマンドに入れる名前なので、シェルに解釈される文字を入れない。外すとシェル・git・gh・push が壊れるか unset が失敗する名前と、
+  # 設定の環境変数（AUTO_TASK_…）は使えない（settings.md の「値の確かめ」）
+  "slack-webhook-env": "(?!\(reserved)\\z|BASH|ZSH|GIT_|AUTO_TASK_)[A-Z_][A-Z0-9_]*",
   "reviewers": "\(login)(?:,\(login))*",
   "github-account": login,
-  "max-new": positive,
+  "max-new": "[1-9][0-9]*",
   "merge-method": "squash|merge|rebase",
-  "trusted-bots": bots
+  "trusted-bots": "\(login)(?:\\[bot\\])?(?:,\(login)(?:\\[bot\\])?)*"
 };
-def team_shapes: {
-  "run": "cloud|local",
-  "scope": sentence,
-  "notify": channel,
-  "slack-workspace": sentence,
-  "slack-webhook-env": hook_name,
-  "github-account": login,
-  "dry-run": "on|off",
-  "max-units": positive,
-  "max-failures": positive,
-  "daily-units": positive,
-  "max-waiting": positive,
-  "lock-hours": positive,
-  "inbox": "\(inbox_url)|\(inbox_name)",
-  "trusted-bots": bots
-};
-def shapes: if $skill == "team" then team_shapes else task_shapes end;
 
 # URL らしい値（settings.md の「URL らしい値」）: :// か hooks.slack.com を含む（大文字小文字を区別しない）。
 # 値の形の確かめと、--lines で伏せる行の両方がこの1つの定義を使う
 def urlish: test("://|hooks\\.slack\\.com"; "i");
 
-# 「URL らしい値」の例外: inbox の受け箱の URL（項目がある auto:team だけ）
-def exempt($item; $value): $item == "inbox" and shapes[$item] != null and ($value | test("\\A\(inbox_url)\\z"));
-
-# 値がその項目の形か（どれも1行）。URL を出力と実行の結果に出さないため、どの項目（pick も）も URL らしい値でない（例外は exempt）
-def ok($item; $value): (($value | urlish | not) or exempt($item; $value)) and ($value | test("\\A(?:\(shapes[$item]))\\z"));
+# 値がその項目の形か（どれも1行）。URL を出力と実行の結果に出さないため、どの項目（pick も）も URL らしい値でない
+def ok($item; $value): ($value | urlish | not) and ($value | test("\\A(?:\(shapes[$item]))\\z"));
 
 # 0.1.0 の --notify の値（me・<チャンネル>）は読み替えずに誤りとし、新しい形を添える（値そのものは書かない）
 def hint($item; $value):
   if $item == "notify" and ok("notify"; "slack:" + $value) then "（0.1.0 の `me`・`<チャンネル>` は `slack:me`・`slack:<チャンネル>` と書く）"
-  elif $item == "slack-webhook-env" and ($value | test("\\A[A-Z_][A-Z0-9_]*\\z")) then
-    "（外すと動かなくなる・振る舞いが変わる名前、外せない名前と \(prefixes | map(. + "…") | join("・")) は使えない）"
+  elif $item == "slack-webhook-env" and ($value | test("\\A[A-Z_][A-Z0-9_]*\\z")) then "（外すと動かなくなる・振る舞いが変わる名前、外せない名前と AUTO_TASK_… は使えない）"
   else "" end;
 
 # slack-webhook-env の名前のうち形の合うもの（git.md の「Webhook の環境変数を渡さない」: 使わない段のものも外すため、段ごとに集める）
 def names($rows): [$rows[] | select(.item == "slack-webhook-env" and ok(.item; .value)) | .value];
 
-# 項目の環境変数の名前: スキルの接頭辞（AUTO_TASK_ など）と、項目の名前の大文字（- は _）。この決まりはここだけに置く
-def variable: $prefix + (ascii_upcase | gsub("-"; "_"));
+# 項目の環境変数の名前: AUTO_TASK_ と、項目の名前の大文字（- は _）。この決まりはここだけに置く
+def variable: "AUTO_TASK_" + (ascii_upcase | gsub("-"; "_"));
 
 # ホームの下のパスは ~ で書く
 def short: if startswith($home + "/") then "~" + .[($home | length):] else . end;
@@ -374,7 +315,7 @@ def parse:
   | ($lines[1:] | map(. + (.line | [match("\\A- ([a-z][a-z-]*):[ \\t]*(.*?)[ \\t]*\\z").captures[].string]
                                   | if length == 2 then {item: .[0], value: .[1]} else {} end))) as $rows
   | {v: ($rows | map(select(.item) | {(.item): .value}) | add // {}),
-     e: ([if ($lines[0].line // "") == $heading then empty else "1つ目の空でない行が見出しでない" end]
+     e: ([if ($lines[0].line // "") == "# auto:task の設定" then empty else "1つ目の空でない行が見出しでない" end]
          + [$rows[] | if .item == null then "\(.n) 行目の形が崩れている"
                       elif shapes[.item] == null then "\(.n) 行目の \(.item) は知らない項目"
                       elif (ok(.item; .value) | not) then "\(.n) 行目の \(.item) の値の形が合わない\(hint(.item; .value))"
@@ -390,11 +331,10 @@ def file($tier; $from):
     elif $state == "dir" then {v: {}, e: ["ディレクトリとして開けない（壊れたリンク・ファイル・開く権限が無い）: \($at)"]}
     elif $state == "file" then {v: {}, e: ["読めない（壊れたリンク・読む権限が無い・ファイルでない）: \($at)"]}
     elif $state == "others" then
-      {v: {}, e: ["origin から <host>/<owner>/<repo> を作れないのに ~/.config/\($place) の下にリポジトリごとの設定ファイルがあり、"
-                  + "どれがこのリポジトリのものか決められない"]}
+      {v: {}, e: ["origin から <host>/<owner>/<repo> を作れないのに ~/.config/ip-auto の下にリポジトリごとの設定ファイルがあり、どれがこのリポジトリのものか決められない"]}
     elif $state == "cased" then {v: {}, e: ["大文字小文字だけが違う設定ファイルがある（パスは小文字にする）: \($at)"]}
     elif $state == "uncased" then {v: {}, e: ["大文字小文字だけが違う設定ファイルがあるかを調べられない（開けないディレクトリがある）: \($at)"]}
-    else {v: {}, e: ["origin から <host>/<owner>/<repo> を作れず、~/.config/\($place) の下を調べられない"]} end
+    else {v: {}, e: ["origin から <host>/<owner>/<repo> を作れず、~/.config/ip-auto の下を調べられない"]} end
   | {from: $from, explicit: false, v, e: (.e | map("\($from)の設定ファイル: \(.)")),
      bad: (if .e == [] then [] else (shapes | keys_unsorted) end), names: (.names // [])};
 
@@ -413,14 +353,11 @@ def unusable($values):
       "`slack:…` で、送る先のワークスペースの名前（`slack-workspace`）が通知の組の中に無い"
     else null end;
 
-# 値に使える受け箱の URL を書いた行か（exempt。伏せない）
-def kept: (capture("\\A- (?<item>[a-z][a-z-]*):[ \\t]*(?<value>.*?)[ \\t]*\\z") | exempt(.item; .value)) // false;
-
-# URL らしい値を含む行を伏せた行（誤って書いた Webhook の URL を会話に出さないため）。受け箱の URL の行（kept）は伏せない
+# URL らしい値を含む行を伏せた行（誤って書いた Webhook の URL を会話に出さないため）
 def masked:
   split("\n") | (if .[-1] == "" then .[:-1] else . end)
   | map(rtrimstr("\r")
-        | if urlish and (kept | not) then
+        | if urlish then
             ((capture("\\A(?<head>- [a-z][a-z-]*:)") | "\(.head) <URL らしい値を伏せた>") // "<URL らしい値を含む行を伏せた>")
           else . end);
 
@@ -440,17 +377,6 @@ def target($tier):
 
 # 項目 $item の値: 段の並び $ts（上から）のうち、その項目を持つ最初の段から取る。どこにも無ければ既定（value は null）
 def take($ts; $item): ([$ts[] | select(.v[$item] != null)] | first) as $t | {item: $item, from: ($t.from // "既定"), value: $t.v[$item]};
-
-# 必須の項目（settings.md の「値の確かめ」）: 既定の無い項目（auto:team の run）が、どの段にも無ければ誤り（--no-required なら見ない）
-def required: if $skill == "team" and ($no_required | not) then ["run"] else [] end;
-def lacking($rows): [$rows[] | select(.value == null and (.item | IN(required[]))) | "\(.item) がどの段にも無い（必須の項目）"];
-
-# 項目どうしの確かめ（settings.md の「値の確かめ」）: auto:team の run が cloud なら、max-units は既定の 1 か 1 だけ（値は書かない）
-def across($rows):
-  ($rows | map({(.item): .}) | add // {}) as $r
-  | if $r.run.value == "cloud" and (($r["max-units"].value // "1") | test("\\A(?:\(positive))\\z") and . != "1") then
-      ["run（\($r.run.from)）が cloud なのに、max-units（\($r["max-units"].from)）が 2 以上（クラウドは1回に1つの作業単位だけ進める）"]
-    else [] end;
 
 # ---- 優先順: 引数 > 環境変数 > リポジトリごと > PC 全体 > 既定。項目ごとに最初に見つかった値を使い、段をまたいで混ぜない ----
 (shapes | keys_unsorted) as $items
@@ -472,7 +398,7 @@ def across($rows):
 # 組の項目の誤りが無く（設定ファイルの誤りはそのファイルのすべての項目の誤り）、組が欠けていない
 | ($missing == [] and ([$layers[:($at // ($layers | length - 1)) + 1][][].bad[] | select(IN($group_items[]))] == [])) as $clean
 | [$items[] as $item | if ($item | IN($group_items[])) then $group[] | select(.item == $item) else take($tiers; $item) end] as $rows
-| ([$tiers[].e[]] + $missing + lacking($rows) + across($rows)) as $errors
+| ([$tiers[].e[]] + $missing) as $errors
 # 誤りがあれば、組が誤りの無い値だけから決まるときだけ、その3つを出す（止めたことを知らせるため）
 | (if $errors == [] then $rows elif $clean then $group else [] end) as $values
 | {repository: (if $repository == "" then null else $repository end),

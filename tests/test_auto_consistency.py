@@ -15,9 +15,6 @@ AI, so these tests read them as text. The convention they hold the documents to:
   notice, the rules a prompt names). A literal string is written in backticks, not in 「」.
 - `Step N`, `Step N の M` and `N-N` name SKILL.md's steps, the numbered items of a step and its sub-steps, which exist (in the
   setup skill, its own steps).
-- The references auto:team uses too put what changes by skill (values, and names of places in the other documents) in
-  `<…>` placeholders, with a table of the cells of each skill at their top. These tests read them as auto:task (and auto:setup)
-  read them: each placeholder with its auto:task cell (`skill_reading`). The tables' auto:team cells are checked as they are.
 
 ReferenceTest checks the second and third: every 「X」 and every step number points at something that is there.
 DefinitionTest checks the first for the rules where two copies have drifted apart before (the stop conditions, the
@@ -36,7 +33,6 @@ that every place that stops with one of the four stop conditions is listed in th
 
 from __future__ import annotations
 
-import functools
 import re
 import unittest
 from dataclasses import dataclass
@@ -50,62 +46,9 @@ AUTO_HEADING = "## 無人でチケットを PR にしてマージまで進める
 
 SETUP = ROOT / "plugins" / "auto" / "skills" / "setup" / "SKILL.md"
 DOCS = {"SKILL.md": TASK / "SKILL.md", **{path.name: path for path in sorted(REFERENCES.glob("*.md"))}, "setup/SKILL.md": SETUP}
-SKILL_VALUES_HEAD = "| 値 | `auto:task` | `auto:team` |"
 
 
-def skill_table(text: str) -> tuple[str, str, str]:
-    """A shared reference split around its table of the cells of each skill (at its top, before its first `##`):
-    (the text before the table, the table, the text after it)."""
-    preamble = text.split("\n## ", 1)[0]
-    if SKILL_VALUES_HEAD not in preamble:
-        raise AssertionError("no table of the values that change by skill at the top")
-    before, rest = text.split(SKILL_VALUES_HEAD + "\n", 1)
-    table, after = rest.split("\n\n", 1)
-    return before, SKILL_VALUES_HEAD + "\n" + table + "\n\n", after
-
-
-def skill_rows(text: str) -> dict[str, tuple[str, str]]:
-    """The rows of the table, one per placeholder (docs/specs/2026-12-11-auto-team.md 決めた方針「共有する参照ファイル」):
-    the `<…>` at the start of the first cell -> its `auto:task` and `auto:team` cells."""
-    rows = {}
-    for line in skill_table(text)[1].strip().splitlines()[2:]:
-        cells = [cell.strip() for cell in line.strip("|").split("|")]
-        key = re.match(r"`(<[^`<>]+>)`", cells[0])
-        if key is None or len(cells) != 3:
-            raise AssertionError(f"a row that is not one placeholder and its two cells: {line}")
-        rows[key.group(1)] = (cells[1], cells[2])
-    return rows
-
-
-def skill_reading(text: str, column: int) -> str:
-    """A shared reference as one skill reads it (column 0: auto:task's and auto:setup's, 1: auto:team's): each placeholder outside
-    the table with that skill's cell. A value (a cell of one code span) goes in where its placeholder is, inside code too; a name
-    (any other cell) takes the place of the code span that holds its placeholder, and of the space after it when the name and
-    the text that follows are Japanese (`<止め方: 環境>` とする -> SKILL.md の「環境の問題」とする). A value may hold another value's
-    placeholder (`<新しいブランチ>` holds `<ブランチの接頭辞>`), which goes in with it. An empty cell (an argument one skill does not
-    add, as its row says) puts nothing in: the placeholder goes, with the space before it (`git fetch <…> origin` -> `git fetch origin`)."""
-    before, table, after = skill_table(text)
-    rows = skill_rows(text)
-    plain = {key: value.group(1) for key, cells in rows.items() if (value := re.fullmatch(r"`([^`]+)`", cells[column]))}
-    values = {key: functools.reduce(lambda part, pair: part.replace(*pair), plain.items(), value) for key, value in plain.items()}
-    for key, cells in rows.items():
-        cell = cells[column]
-        if key in values:
-            before, after = (part.replace(key, values[key]) for part in (before, after))
-            continue
-        if not cell:
-            before, after = (re.sub(rf" ?{re.escape(key)}", "", part) for part in (before, after))
-            continue
-        span = rf"`{re.escape(key)}`" + (r"(?: (?=[^\x00-\x7f]))?" if not cell[-1].isascii() else "")
-        before, after = (re.sub(span, lambda _: cell, part) for part in (before, after))
-    return before + table + after
-
-
-def read_as_task(text: str) -> str:
-    return skill_reading(text, 0) if SKILL_VALUES_HEAD in text.split("\n## ", 1)[0] else text
-
-
-TEXTS = {name: read_as_task(path.read_text(encoding="utf-8")) for name, path in DOCS.items()}
+TEXTS = {name: path.read_text(encoding="utf-8") for name, path in DOCS.items()}
 README = README_PATH.read_text(encoding="utf-8")
 TEXTS["README"] = AUTO_HEADING + README.split(AUTO_HEADING, 1)[1].split("\n## ", 1)[0]
 OFFSETS = {"README": README[:README.index(AUTO_HEADING)].count("\n")}  # the README's lines are counted from its section
@@ -126,11 +69,7 @@ OTHER_FILES = {
     "unattended.md": ROOT / "plugins" / "tracker" / "skills" / "issue" / "references" / "unattended.md",
     "github-rest.md": ROOT / "plugins" / "tracker" / "skills" / "issue" / "references" / "github-rest.md",
     "README.md": README_PATH,
-    # docs/specs/2026-12-11-auto-team.md AC-6: the shared references' tables name auto:team's places for auto:task's
-    "`auto:team`": TASK.parent / "team" / "SKILL.md",
-    **{path.name: path for path in sorted((TASK.parent / "team" / "references").glob("*.md"))},
 }
-assert not set(OTHER_FILES) & set(DOCS), "auto:team's references are named like auto:task's"
 ALIASES = {"運用ファイル": "tracker-format.md", "通知": "result.md"}
 
 QUALIFIER = re.compile(
@@ -275,7 +214,7 @@ RULES = (
          (r"最後のページ", r"書き手ごと|accountType", r"状態・担当", r"編集した時刻", r"付けた・外した記録", r"`renamed`"), topic=r"「見る」"),
     Rule("秘密らしい名前の確かめとその例外", "git.md", "秘密らしい名前",
          (r"名前を挙げ", r"で止め|止める", r"`\.env`"), limit=0, topic=r"秘密らしい(?:もの|ファイル|として)|秘密らしい名前(?!」)"),
-    # docs/specs/2026-12-11-auto-team.md 決めた方針「従う書き手」: moved out of SKILL.md, so that auto:team points at the same rule
+    # docs/specs/2026-12-11-auto-team.md 決めた方針「従う書き手」: moved out of SKILL.md
     Rule("従う書き手", "writers.md", "従う書き手",
          (r"書き込み権限", r"`(?:--)?trusted-bots`", r"`atlassian`", r"報告者", r"1人でも従う書き手でなければ", r"顧客・アプリ|`customer`")),
     Rule("bot の出力に従うか", "state.md", "bot の出力に従うか",
@@ -337,7 +276,7 @@ RULES = (
          (r"`&amp;`", r"`＜`", r"`<!channel>`", r"見せかけのリンク", r"`@`・`\[`")),
     # a file for text from outside, never through the shell (PR, commit message, notice, the setup's draft)
     Rule("一時ファイル", "github-pr.md", "一時ファイル",
-         (r"heredoc", r"ファイルを書くツール", r"`command rm", r"`<一時ファイルを作る>` で作")),
+         (r"heredoc", r"ファイルを書くツール", r"`command rm", r"`mktemp [^`]*` で作")),
 )
 SHARED = ("settings.md", "notify.md")  # the references auto:setup reads whole besides auto:task
 STOP_NAMES = ("人の判断が要る", "何を直すかが決まらない", "直しても収まらない", "PR とチケットが無人では続けられない")

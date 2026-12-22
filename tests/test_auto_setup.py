@@ -20,18 +20,14 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # also when run as tests.test_auto_setup
 import test_auto_consistency as consistency  # noqa: E402
-from test_auto_skill import (ARGUMENTS, NOTIFY, PREPARE, RESULT, SETTINGS, SETTINGS_SCRIPT, SKILL, as_task, assert_words,  # noqa: E402
+from test_auto_skill import (ARGUMENTS, NOTIFY, PREPARE, RESULT, SETTINGS, SETTINGS_SCRIPT, SKILL, assert_words,  # noqa: E402
                              code_blocks, frontmatter, labeled, load, sections, step)
-
-# docs/specs/2026-12-11-auto-team.md 決めた方針「共有する参照ファイル」: auto:setup and auto:task read the references they share with
-# auto:team with the auto:task cells of their tables in the placeholders (auto:team's cells are test_auto_skill.py's SharedWithTeamTest)
-NOTIFY, PREPARE, SETTINGS = as_task(NOTIFY), as_task(PREPARE), as_task(SETTINGS)
 
 ROOT = Path(__file__).resolve().parent.parent
 AUTO = ROOT / "plugins" / "auto"
 SETUP_PATH = AUTO / "skills" / "setup" / "SKILL.md"
 SETUP = SETUP_PATH.read_text(encoding="utf-8")
-SETUP_LINES = 203  # docs/specs/2026-12-11-auto-team.md AC-4: it grew by the note that auto:team-setup reads its steps (it was 200)
+SETUP_LINES = 200
 README = (ROOT / "README.md").read_text(encoding="utf-8")
 AUTO_HEADING = "## 無人でチケットを PR にしてマージまで進める（`auto:task`）"
 README_AUTO = README.split(AUTO_HEADING, 1)[1].split("\n## ", 1)[0]
@@ -62,14 +58,6 @@ class SetupSkillTest(unittest.TestCase):
                                                       "settings.md の「スクリプト」の呼び方", "`<このスキルのディレクトリ>` をこの SKILL.md のディレクトリの `../task` にして",
                                                       # only the arguments of auto:task's SKILL.md: the rest is the unattended flow
                                                       "`auto:task` の「引数」の節だけを読む"))
-        # docs/specs/2026-12-11-auto-team.md (team-setup's Step 2): the steps are read by auto:team-setup too, so a person changing
-        # them is told where that reading and the test that ties the two are, and both are there
-        assert_words(self, SETUP.split("\n## ", 1)[0], ("`auto:team-setup` の Step 2 も、ここの「守ること」「聞き方」と Step 1〜6 を読み替えて使う",
-                                                      "読み替えは `../team-setup/SKILL.md` にあり、このスキルを走らせるときは読まない",
-                                                      "Step の番号・見出し・問いを変えるときは、その読み替えと、それを確かめるテスト",
-                                                      "`tests/test_auto_team.py` の `test_the_setup_reads_auto_setup_as_it_is`"))
-        self.assertTrue((SETUP_PATH.parent.parent / "team-setup" / "SKILL.md").is_file())
-        self.assertIn("def test_the_setup_reads_auto_setup_as_it_is(", (ROOT / "tests" / "test_auto_team.py").read_text(encoding="utf-8"))
 
     def test_flow(self):  # AC-10
         rules = sections(SETUP, "##")["守ること"]
@@ -477,8 +465,8 @@ class SetupChoicesTest(unittest.TestCase):
         self.assertLessEqual(len(SETUP.splitlines()), SETUP_LINES)
         for kind in (".claude-plugin", ".codex-plugin"):
             with self.subTest(kind=kind):
-                self.assertEqual(load(AUTO / kind / "plugin.json")["version"], "0.5.2")
-        self.assertRegex(README, r"(?m)^\| \[auto\]\(plugins/auto\) \| 0\.5\.2 \| `task` \|")
+                self.assertEqual(load(AUTO / kind / "plugin.json")["version"], "0.6.0")
+        self.assertRegex(README, r"(?m)^\| \[auto\]\(plugins/auto\) \| 0\.6\.0 \| `task` \|")
 
 
 class SlackFlowTest(unittest.TestCase):
@@ -757,7 +745,7 @@ class SettingsDocTest(unittest.TestCase):
                                              "`<host>/<owner>/<repo>.md` の形（3段目の `.md`）のファイルが1つでもあるか"))
         form = heads["ファイルの形"]
         assert_words(self, form, ("見出し `# auto:task の設定`", "1行1項目で `- <項目>: <値>`", "書かない項目は、次の段に任せる"))
-        listed = re.search(r"`--` を除いた名前（`auto:team` のものの形は下の「値の確かめ」）。`auto:task` は: ((?:`[a-z-]+`・?)+)", form)
+        listed = re.search(r"`--` を除いた名前: ((?:`[a-z-]+`・?)+)", form)
         self.assertIsNotNone(listed)
         self.assertEqual(re.findall(r"`([a-z-]+)`", listed.group(1)), ITEMS)
         order = heads["優先順"]
@@ -798,11 +786,7 @@ class SettingsDocTest(unittest.TestCase):
                                     "`bash -p` に渡して走らせる（実行の権限に頼らず、`-p` で利用者のシェルの設定（`BASH_ENV`・環境の関数）を読まないため）", "`--` を付けたままの名前と値", "`'\\''` に置き換える",
                                     "`--lines`", "`--setup-pc`", "`--draft <pc | repo> '<下書きのファイル>'`",
                                     # a tier that cannot be read is not covered over by its draft (it could not be written either)
-                                    "その段の設定ファイルが無いか読めるとき、その代わりに下書きを読む。読めない段は誤りのまま",
-                                    # docs/specs/2026-12-11-auto-team.md 「引数」: run is required, while auto:team-setup may leave it to the run's arguments
-                                    "`auto:team-setup` は `--no-required` もいつも足す"))
-        assert_words(self, labeled(heads["値の確かめ"], "`auto:team` の項目の形"),
-                     ("`run` は `cloud`・`local`（必須）", "`run` がどの段にも無いのも誤り（スクリプトの `--no-required` を除く）"))
+                                    "その段の設定ファイルが無いか読めるとき、その代わりに下書きを読む。読めない段は誤りのまま"))
         assert_words(self, labeled(script, "出力"), ("`repository`", "`read`", "`errors`", "`values`", "`unusable`", "`lines`", "`既定` の `value` は `null`",
                                                   # where auto:setup writes, and in what state that place is now
                                                   "`files` は段（`pc`・`repo`）ごとの書く先", '`{"path": <絶対パス>, "state": <状態>}`',
@@ -823,10 +807,8 @@ class SettingsDocTest(unittest.TestCase):
         self.assertIn("halt_error(10)", SCRIPT)
         self.assertIn("exit 11; }", SCRIPT)
         # the script checks the items of the table, and only them, and Webhook's form is notify.md's
-        # (auto:task's; auto:team's are test_auto_commands.py's SettingsTeamTest, docs/specs/2026-12-11-auto-team.md AC-7)
-        shapes = SCRIPT.split("def task_shapes: {", 1)[1].split("\n};", 1)[0]
+        shapes = SCRIPT.split("def shapes: {", 1)[1].split("\n};", 1)[0]
         self.assertEqual(re.findall(r'(?m)^  "([a-z-]+)": ', shapes), ITEMS, "the script checks the items, in the table's order")
-        self.assertIn('def shapes: if $skill == "team" then team_shapes else task_shapes end;', SCRIPT)
         self.assertIn(f"webhook_form='{WEBHOOK_FORM}'", SCRIPT)
         # notify.md checks it in a jq string (each `\` doubled), anchored at both ends
         self.assertIn('test("\\\\A' + WEBHOOK_FORM.replace("\\", "\\\\") + '\\\\z")', NOTIFY,

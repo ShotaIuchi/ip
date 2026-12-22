@@ -33,12 +33,10 @@ import urllib.parse
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # also when run as tests.test_auto_skill
-# the reference convention (what a 「…」 may name) and the shared references' tables of the cells of each skill
-from test_auto_consistency import SKILL_VALUES_HEAD, anchors, skill_reading, skill_rows, skill_table  # noqa: E402
-# a reference as auto:task reads it: a shared one with the auto:task cells of its table in its placeholders
-from test_auto_consistency import read_as_task as as_task  # noqa: E402
+# the reference convention (what a 「…」 may name)
+from test_auto_consistency import anchors  # noqa: E402
 from git_env import isolated_git_env  # noqa: E402
-# the forms Claude Code's permission rules refuse (git.md 「共通」「コマンドを走らせる場所」「コマンドの形」), shared with auto:team's tests
+# the forms Claude Code's permission rules refuse (git.md 「共通」「コマンドを走らせる場所」「コマンドの形」)
 from permission_forms import PERL_RUN, denied_forms  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -71,39 +69,14 @@ WRITERS = WRITERS_PATH.read_text(encoding="utf-8")
 DOCS = ((SKILL_PATH, SKILL), (PR_PATH, PR), (CHECKS_PATH, CHECKS), (GIT_PATH, GIT), (HISTORY_PATH, HISTORY), (PREPARE_PATH, PREPARE),
         (SUBAGENTS_PATH, SUBAGENTS), (RESULT_PATH, RESULT), (STATE_PATH, STATE), (SETTINGS_PATH, SETTINGS), (NOTIFY_PATH, NOTIFY),
         (WRITERS_PATH, WRITERS))
-# docs/specs/2026-12-11-auto-team.md 決めた方針「auto:task との関係と共有するもの」「共有する参照ファイル」: the references auto:team
-# uses too, each with the table of the cells of each skill at its top, one row per placeholder (AC-4, AC-6)
-SHARED_WITH_TEAM = {GIT_PATH: GIT, NOTIFY_PATH: NOTIFY, SETTINGS_PATH: SETTINGS, PR_PATH: PR, CHECKS_PATH: CHECKS, WRITERS_PATH: WRITERS,
-                    PREPARE_PATH: PREPARE, STATE_PATH: STATE}
-# the sections of each that auto:team uses (None: all of them); github-pr.md's others are auto:task's writes, state.md's others
-# auto:task's states
-PR_SHARED = ("共通", "リポジトリ", "PR を探す", "PR の状態を見る", "チェックの結果", "レビュー", "行のコメント", "会話のコメント", "返信", "PR の本文を直す")
-SHARED_SECTIONS = {PR_PATH: PR_SHARED, STATE_PATH: ("bot の出力に従うか", "PR の行き来の上限"),
-                   GIT_PATH: ("共通", "ブランチ名", "作業場所を作る・push する・消す", "レビューとコミットに入れるファイル")}
-# a part of a shared section that only auto:task uses says so where it starts: a list item from its label, or a sentence
-AUTO_TASK_ONLY = re.compile(r"（`auto:task` だけが使う）(?:: [^\n]*(?:\n  [^\n]*)*|[^。]*。)")
 # the documents whose commands the command checks read: auto:task's and auto:setup's (auto:setup's lines have limits of their own)
 SETUP_PATH = AUTO / "skills" / "setup" / "SKILL.md"
 COMMAND_DOCS = DOCS + ((SETUP_PATH, SETUP_PATH.read_text(encoding="utf-8")),)
 # AC-16: the skill keeps to the level of instructions by the lines of SKILL.md, of SKILL.md and its references together, and
 # by the length of each line (a limit per reference could be kept in letter only, by joining lines or splitting files).
 # The total was docs/specs/2026-12-10-auto-setup.md's (決めた方針「長さの上限」, AC-13: 1100 with settings.md, in place of 1000).
-# docs/specs/2026-12-11-auto-team.md (決めた方針「共有する参照ファイル」, AC-4) raises it to the total measured with the references
-# shared with auto:team, one row per placeholder in their tables, the reread before the first push, the comment of auto:team's
-# that keeps a ticket from being picked, the limits of the back and forth on a PR shared in state.md, the row of the name of
-# a branch's first push (auto:team's may be its team's form), the row of the argument auto:team adds to the fetch
-# (`--prune`), and settings.md's row of the other skill's prefix (`<もう一方の接頭辞>`: slack-webhook-env may hold no
-# name of either skill's variables, so that one run on a PC with both does not read the other's Webhook variable as its own
-# setting; added 2026-12-17 by the user's answer of 2026-12-15 that a limit goes up by the lines added), and git.md's 「コマンドの形」
-# with the lines that say where a command runs now that a `cd` stays (`-C '<起動したディレクトリ>'`), how a name goes to jq on stdin
-# and that settings.sh runs after a `cd` (an unattended run under permission rules refuses a subshell, a command substitution, a
-# variable and git after cd; and subagents.md's line that tells the agents those forms: 11 lines, added 2026-12-17 by the same
-# answer), and the coordinator that never cds (git.md 「コマンドを走らせる場所」: the perl that runs a command in a place, and the
-# Webhook rule's form of it), the place of the worktrees and temporary files (git.md's and github-pr.md's rows, SKILL.md 「作業場所」:
-# TMPDIR with its links followed, since a write through a link is refused under permission rules), less settings.md's `cd` line
-# (9 lines, added 2026-12-17 by the same answer), and github-pr.md's 「断られたとき」 of auto:task's alone, apart from the shared
-# 「共通」 (auto:team stops the unit whatever the refusal, docs/specs/2026-12-11-auto-team.md 「例外の扱い」: 5 lines, added
-# 2026-12-17 by the same answer): no more than those lines
+# It grew by what an unattended run needs under permission rules (git.md 「コマンドの形」「コマンドを走らせる場所」, the place of the worktrees
+# and temporary files) and by keeping off auto:team's tickets.
 SKILL_LINES = 400
 TOTAL_LINES = 1184
 LONGEST_LINE = 200  # characters; the commands in ```bash blocks are left as they are, since they are run as written
@@ -125,7 +98,7 @@ STOP_CONDITIONS = {
                   "追跡に入れるファイルの名前が秘密らしいとき（git.md の「秘密らしい名前」）", "`review:loop` が追跡に加えなかったファイル"),
     "何を直すかが決まらない": ("受け入れの基準が取れず", "リンク先を渡して調査係を起動し直しても", "原因の箇所が見つからない・再現できない"),
     # each case names where it is met; what counts as a push and as a refusal is defined where they are (state.md, git.md, github-pr.md)
-    # the two limits of the back and forth on a PR are state.md's 「PR の行き来の上限」, shared with auto:team (docs/specs/2026-12-11-auto-team.md 「回数の上限」)
+    # the two limits of the back and forth on a PR are state.md's 「PR の行き来の上限」
     "直しても収まらない": ("チェック（Step 2 の 7・3-2）", "state.md の「PR の行き来の上限」の「同じチェック」に当たった", "直したと書いたチェックがまた失敗した",
                    "実装係が、チェックを通せないとして `stopped` を返した（3-2。Step 2 の 6・7 で直させたときも同じ）",  # ユーザーの回答
                    "PR の指摘（Step 2 の 6）", "state.md の「PR の行き来の上限」の「push の回数」に当たった",
@@ -608,7 +581,7 @@ class ImplicitInvocationTest(unittest.TestCase):
                 self.assertNotIn("disable-model-invocation", frontmatter(text), "`/loop`'s scheduled turns would not run it")
                 body = text.split("\n---\n", 1)[1]
                 # the entry as tracker's unattended.md lists it; where the first step says it is test_auto_team.py's
-                for word in ("今の回を始めたユーザーのメッセージ", "`/auto:team`", "`/loop <間隔> /auto:team …`"):
+                for word in ("今の回を始めたユーザーのメッセージ", "`/auto:team`", "`/loop <間隔> /auto:team`"):
                     with self.subTest(word=word):
                         self.assertIn(word, body)
 
@@ -633,7 +606,7 @@ class UnattendedTurnTest(unittest.TestCase):  # docs/specs/2026-12-11-auto-team.
                 self.assertEqual(len(turn), 1)
                 assert_words(self, turn[0], ("回は、ユーザーのメッセージ（定期実行・`/loop` が送ったものを含む）で始まり、次のユーザーのメッセージまで続く",
                                              "その回で始めたバックグラウンドの作業（係・コマンド）の完了の知らせで始まるターンは、新しい回を始めず、その回に入る",
-                                             "`auto:task` の係は既定でバックグラウンドで返り"))
+                                             "係は既定でバックグラウンドで返り"))
 
 
 class FrontmatterTest(unittest.TestCase):
@@ -744,7 +717,7 @@ class PickTest(unittest.TestCase):
         assert_words(self, pick, ("次をすべて満たすチケットだけを拾う", "担当が自分（Jira は Step 1 で控えた自分の accountId）", "「未着手」", "ラベル `auto-stopped` が無い",
                                   # AC-8, 決めた方針「二重に拾わない」: a ticket given to auto:team is never picked, nor one it has
                                   # worked on or finished (it takes its labels off and leaves the status as it is), whoever wrote the comment
-                                  "`auto-team` で始まるラベルが無い", "`[auto:team]` で始まるコメントが無い（書き手を問わない。`auto:team` が進めた・終えたもの",
+                                  "`auto-team` で始まるラベルが無い", "`[auto:team]` で始まるコメントが無い（書き手を問わない。`auto:team` が進めたもの",
                                   "別のアカウントで動いていることもあるため",
                                   "GitHub は `origin` の Issue", "止まったまま（「再開」）でない", "拾う基準の文に合う", "毎回", "JQL", "AI の判断",
                                   "広げる・外す読み方", "報告に書き", "通知を送るときは通知にも添える", "無かっただけ", "送らない"))
@@ -814,16 +787,10 @@ class PickTest(unittest.TestCase):
         heads = sections(README, "##")
         task = next(body for head, body in heads.items() if "`auto:task`）" in head and "無人でチケット" in head)
         assert_words(self, labeled(task, "`auto:team` に任せたチケット"),
-                     ("ラベルが `auto-team` で始まるチケットと、`[auto:team]` で始まるコメントがあるチケット（`auto:team` が進めた・終えたもの。コメントの書き手は問いません）は拾いません",
-                      "`auto:team` を別のアカウントで動かしていても拾い直さないため", "`auto:team` は終えるとラベルを外し、ステータスは変えません", "最初の push の直前にもチケットを読み直し",
-                      "`auto:team` が終えたチケットを `auto:task` に任せ直すなら、人が別のチケットにしてください"))
+                     ("ラベルが `auto-team` で始まるチケットと、`[auto:team]` で始まるコメントがあるチケット（`auto:team` が進めたもの。コメントの書き手は問いません）は拾いません",
+                      "同じチケットを2つのスキルで進めないため", "最初の push の直前にもチケットを読み直し",
+                      "`auto:team` が進めたチケットを `auto:task` に任せ直すなら、人が別のチケットにしてください"))
         self.assertNotIn("知らせた", labeled(task, "`auto:team` に任せたチケット"), "AC-8: no comment of auto:team's left uncounted")
-        both = sections(heads["チームの課題を無人で進める（`auto:team`）"], "###")["`auto:task` と両方動かすとき"]
-        assert_words(self, both, ("ラベルが `auto-team` で始まるチケットと、`[auto:team]` で始まるコメント（書き手を問わない）のあるチケットを拾いません",
-                                  "`auto:team` が終えた課題（ラベルを外し、ステータスは変えない）を `auto:task` に任せ直すなら、人が別の課題にしてください",
-                                  # settings.md 「値の確かめ」: neither skill's Webhook variable is a setting variable of either skill
-                                  "Webhook の URL を入れる環境変数の名前（`slack-webhook-env`）には、どちらのスキルでも `AUTO_TASK_`・`AUTO_TEAM_` で始まる名前を書けません"
-                                  "（もう一方のスキルがその環境変数を自分の設定として読むため。書くと設定の誤りとして止まります）"))
         # it leaves no mark of auto:task: no 止め方 (it writes `auto-stopped` and a comment) and no 止める条件
         self.assertNotRegex(reread, r"止め方|「(?:人の判断が要る|何を直すかが決まらない|直しても収まらない|PR とチケットが無人では続けられない)」")
 
@@ -843,7 +810,7 @@ class FlowTest(unittest.TestCase):
 
     def test_preparation(self):  # 決めた方針: 準備 — the checklist lives in prepare.md, Step 1 says what to do when something is missing
         assert_words(self, step("準備"), ("`references/prepare.md` の「確かめること」", "何が足りないかを通知", "Step 5 の報告で終わる"))
-        body = sections(as_task(PREPARE), "##")["確かめること"]
+        body = sections(PREPARE, "##")["確かめること"]
         assert_words(self, body, ("origin", "`gh api repos/<owner>/<repo>`", "`gh api user --jq .login`", "`tracker`", "`review`", "通知先"))
         settings = next(line for line in body.split("\n- ") if line.startswith("設定"))
         assert_words(self, settings, ("SKILL.md の「引数」の表のすべての項目", "`settings.md` の「置き場所」", "`settings.md` の「スクリプト」",
@@ -870,7 +837,7 @@ class FlowTest(unittest.TestCase):
 
     def test_fetch_once_and_whole(self):  # a shallow clone fetches one branch and no history: take every branch, and the history
         self.assertNotIn("取ってくる", sections(GIT, "##"), "fetching is a Step 1 operation, in prepare.md")
-        body = sections(as_task(PREPARE), "##")["取ってくる"]
+        body = sections(PREPARE, "##")["取ってくる"]
         assert_words(self, code_blocks(body)[0], ("git -C '<起動したディレクトリ>' rev-parse --is-shallow-repository",
                                                   "unset <外す名前の並び> && git -C '<起動したディレクトリ>' fetch origin '+refs/heads/*:refs/remotes/origin/*'",
                                                   "unset <外す名前の並び> && git -C '<起動したディレクトリ>' fetch --unshallow origin '+refs/heads/*:refs/remotes/origin/*'"))
@@ -884,8 +851,7 @@ class FlowTest(unittest.TestCase):
         calls = code_blocks(body)[0]
         assert_words(self, calls, ("unset <外す名前の並び> && git -C '<起動したディレクトリ>' worktree list --porcelain", "-mmin +1440",
                                    "unset <外す名前の並び> && git -C '<起動したディレクトリ>' worktree remove --force '<パス>'"))
-        assert_words(self, body, ("`<作業場所の印>`", "`prunable`", "ディレクトリが無い", "24時間より古い", "別の実行"))
-        self.assertEqual(skill_rows(PREPARE)["<作業場所の印>"][0], "`auto-task.`", "auto:task's mark, as before")
+        assert_words(self, body, ("`auto-task.`", "`prunable`", "ディレクトリが無い", "24時間より古い", "別の実行"))
         for path, text in DOCS:  # a bare prune also drops the records of the person's other worktrees
             with self.subTest(path=path.name):
                 self.assertNotRegex(text, r"worktree\s+prune")
@@ -981,7 +947,7 @@ class StopTest(unittest.TestCase):
                                     "6 の push の後の読み直しで確かめた sha"))
         self.assertNotIn("どの項目で終えても", resume)
         self.assertIn("そのコメントは `auto-stopped` を最後に付けた・外した記録（SKILL.md の「再開」）より後のものだけを数える",
-                      labeled(sections(skill_reading(STATE, 0), "##")["PR の行き来の上限"], "同じチェック"), "a failing check counts only after the last label record")
+                      labeled(sections(STATE, "##")["PR の行き来の上限"], "同じチェック"), "a failing check counts only after the last label record")
         self.assertIn("再開なら止めた理由（自分の止めたコメントがあれば）と方針も渡す（「再開」）", sections(step("新しいチケット"), "###")["3-1. 理解・調査・設計と範囲の判定（調査係）"])
         self.assertIn("再開なら、止めたときの理由（自分の止めたコメントがあれば）と、`auto-stopped` を最後に付けた後に書かれた方針: <…>",
                       code_blocks(sections(SUBAGENTS, "##")["調査係"])[0])
@@ -993,8 +959,8 @@ class StopTest(unittest.TestCase):
         checks = numbered(step("進行中の PR"))[7]
         assert_words(self, checks, ("state.md の「PR の行き来の上限」の「同じチェック」のとおり PR に印付きのコメントを残す",
                                     "直した後に同じチェックがまた失敗して「直しても収まらない」に当たれば止める"))
-        # the rule is state.md's, shared with auto:team (docs/specs/2026-12-11-auto-team.md 「回数の上限」): as auto:task reads it, the same as before
-        limits = sections(skill_reading(STATE, 0), "##")["PR の行き来の上限"]
+        # the rule is state.md's
+        limits = sections(STATE, "##")["PR の行き来の上限"]
         assert_words(self, limits, ("次のどちらかに当たれば、SKILL.md の「直しても収まらない」で止める", "作者が自分のものだけを数える"))
         count = labeled(limits, "push の回数")
         assert_words(self, count, ("直す前と push の後に数える", "`auto-stopped` を最後に付けた・外した記録（SKILL.md の「再開」）と、bot でない従う書き手",
@@ -1002,25 +968,17 @@ class StopTest(unittest.TestCase):
                                    "3つ以上になったら当たる", "チェックの失敗を直したコメントは数えず、下の「同じチェック」で扱う"))
         same = labeled(limits, "同じチェック")
         assert_words(self, same, ("PR に `<チェックの名前> を <sha> で直した` と印付きのコメントを残す", "そのコメントの後に同じチェックがまた失敗したら当たる"))
-        # as auto:team reads it: its own start (the answer to its question) and its own stop, a question for a person
-        # (docs/specs/2026-12-11-auto-team.md 「止まった理由の分け方」「回数の上限」, AC-17: the PR's limit goes to 判断待ち)
-        self.assertEqual(skill_rows(STATE)["<止め方: 行き来の上限>"], ("SKILL.md の「直しても収まらない」", "`auto:team` の「人の判断が要る」"))
-        team = sections(skill_reading(STATE, 1), "##")["PR の行き来の上限"]
-        assert_words(self, team, ("次のどちらかに当たれば、`auto:team` の「人の判断が要る」で止める", "印は `auto:team` の「印の名前」のもの",
-                                  "自分の最後の `[auto:team] 判断待ち:` の問いに答えが来たとき"))
-        self.assertNotRegex(team, r"auto-stopped|SKILL\.md|Step \d", "nothing of auto:task's in auto:team's reading")
-        self.assertEqual(len(re.findall(r"自分の最後の `\[auto:team\] 判断待ち:` の問いに答えが来たとき", team)), 2, "both limits count from the answer")
         self.assertIn("返信して人の答えを待つ質問・議論だけなら当てはまらない", fixes, "a question waiting for a person does not hold the PR at 6")
 
     def test_refused_for_content(self):  # AC-28: a push or a PR refused for what it holds stops the ticket; a moved remote waits
         condition = stop_conditions()["直しても収まらない"]
         assert_words(self, condition, ("変更の中身を理由に断られた", "見直せば通りうる拒否は含めない", "git.md・github-pr.md の「断られたとき」"))
         self.assertIn("push を断られたら git.md の「断られたとき」で分ける", sections(SKILL, "##")["PR の印と作業場所"])
-        refused = sections(as_task(GIT), "##")["断られたとき"]  # what is refused for the content is listed here, once
+        refused = sections(GIT, "##")["断られたとき"]  # what is refused for the content is listed here, once
         assert_words(self, refused, ("`fetch first`", "`non-fast-forward`", "次の実行で見直す", "`GH013`", "秘密らしい文字列の検出", "workflow を変える権限",
                                      "`refusing to allow … workflow`", "`pre-receive hook declined`", "ファイルの大きさの上限",
                                      "SKILL.md の「直しても収まらない」で止める", "環境の問題"))
-        pr = sections(as_task(PR), "##")["断られたとき"]
+        pr = sections(PR, "##")["断られたとき"]
         assert_words(self, pr, ("409", "422", "次の実行で見直す", "SKILL.md の「直しても収まらない」で止める", "`git.md` の「断られたとき」"))
 
     def test_next_time(self):  # AC-18
@@ -1057,7 +1015,7 @@ class DecisionTest(unittest.TestCase):
 
 class AuthorTest(unittest.TestCase):
     def test_who_is_followed(self):  # AC-20
-        rule = labeled(as_task(WRITERS), "従う書き手")
+        rule = labeled(WRITERS, "従う書き手")
         assert_words(self, rule, ("GitHub", "自分", "書き込み権限", "write 以上", "`trusted-bots` に挙げた bot", "`Bot`", "人の判断が要る指摘",
                                   "Jira", "accountType が `atlassian`", "顧客・アプリ", "挙げていない bot", "調査係・実装係", "従う書き手の文だけ"))
         self.assertNotIn("書き手で分けない", rule)
@@ -1073,7 +1031,7 @@ class AuthorTest(unittest.TestCase):
         # The rule is state.md's; 「従う書き手」 points at it
         self.assertIn("state.md の「bot の出力に従うか」で従わないとした出力", rule)
         self.assertNotRegex(rule, r"次の push まで|前の push の後", "a push does not end an outsider's call")
-        bots = sections(as_task(STATE), "##")["bot の出力に従うか"]
+        bots = sections(STATE, "##")["bot の出力に従うか"]
         assert_words(self, bots, ("`trusted-bots` に挙げた bot の出力", "出力（レビューの本文・行のコメント・会話のコメント。チケットの本文・コメントに書かれた出力も）ごとに",
                                   "出力より前に書かれた従う書き手でない人の文に、その bot への呼びかけ", "より後かつ出力より前に、bot でない従う書き手",
                                   "書いていなければ、その出力には従わない", "出力より前", "呼びかけ",
@@ -1121,7 +1079,7 @@ class AuthorTest(unittest.TestCase):
         assert_words(self, rule, ("GitHub App が利用者の代わりに書いたもの（`performed_via_github_app` が空でない）", "書いたアカウントが誰でも人の書き込みとせず",
                                   "その app の出力として扱う（下の「GitHub App が書いたもの」）"))
         self.assertIn("GitHub App が代わりに書いたか（`performed_via_github_app`）", SKILL.split("\n## ", 1)[0], "the 「見る」 request asks for it")
-        # docs/specs/2026-12-11-auto-team.md 決めた方針「共有する参照ファイル」: the rule is writers.md's, shared with auto:team
+        # docs/specs/2026-12-11-auto-team.md 決めた方針「共有する参照ファイル」: the rule is writers.md's
         apps = labeled(WRITERS, "GitHub App が書いたもの")
         assert_words(self, apps, ("`performed_via_github_app` が空でない", "Issue の本文・会話のコメント・Issue の events", "行のコメントとレビューは REST が返さない",
                                   "書いたアカウントが誰でも人の書き込みとせず", "その app（`<app の slug>[bot]`）の出力として扱う", "`trusted-bots` に無ければ従わず",
@@ -1194,7 +1152,7 @@ class DependencyTest(unittest.TestCase):
         # the timing is written in SKILL.md's 「作業場所」 only; the others point there
         self.assertEqual(SKILL.count("実装係とチェックより前"), 1)
         self.assertNotIn("3-2 より前", SKILL)
-        made = sections(as_task(GIT), "##")["作業場所を作る・push する・消す"]
+        made = sections(GIT, "##")["作業場所を作る・push する・消す"]
         assert_words(self, made, ("環境のセットアップが入れるのは clone の側だけ", "調査係が返した `install`", "ロックファイルどおり", "作業場所の中だけで実行する",
                                   "いつ実行するかは SKILL.md の「作業場所」", "失敗したら SKILL.md の「環境の問題」で扱う"))
         self.assertNotRegex(made, r"作った直後|実装係とチェックより", "git.md holds the operation, not its timing")
@@ -1364,8 +1322,7 @@ class MarkTest(unittest.TestCase):
         assert_words(self, mine, ("作者が自分", "本文に印", "`claude/` で始まる", "ほかの PR には触れない"))
         self.assertIn("git.md の「作業場所を作る・push する・消す」", body)
         block = code_blocks(sections(GIT, "##")["作業場所を作る・push する・消す"])[0]
-        self.assertRegex(block, r"(?m)^mktemp -d '<作業場所の置き場所>/<作業場所の印>XXXXXX'$", "the worktree carries the skill's mark, in the place")
-        self.assertEqual(skill_rows(GIT)["<作業場所の印>"][0], "`auto-task.`", "auto:task's mark, as before")
+        self.assertRegex(block, r"(?m)^mktemp -d '<作業場所の置き場所>/auto-task\.XXXXXX'$", "the worktree carries the skill's mark, in the place")
         self.assertRegex(block, r"unset <外す名前の並び> && git -C '<起動したディレクトリ>' worktree add --detach '<作業場所>' 'origin/")
         self.assertIn("unset <外す名前の並び> && git -C '<起動したディレクトリ>' worktree remove --force '<作業場所>'", block)
         self.assertNotRegex(block, r"git (switch|checkout|branch)\b", "no local branch")
@@ -1377,313 +1334,15 @@ class MarkTest(unittest.TestCase):
         self.assertIn("<!-- auto:task <キー> -->", code_blocks(sections(RESULT, "##")["PR の本文"])[0], "the PR body template carries the mark")
 
 
-class SharedWithTeamTest(unittest.TestCase):
-    """docs/specs/2026-12-11-auto-team.md 決めた方針「auto:task との関係と共有するもの」「共有する参照ファイル」: the references
-    auto:team uses too write what changes by skill (values, and the names of places in each skill's documents) as `<…>`
-    placeholders, with one row of the table at their top for each, and read for auto:task as before (AC-4, AC-6, AC-8). The
-    settings script's run is test_auto_commands.py's (AC-7)."""
-
-    @staticmethod
-    def shared_body(path: Path, text: str) -> str:
-        """What auto:team reads of a reference besides its table: the sections it uses (writers.md, without sections: all of it),
-        without code blocks and without the parts that say only auto:task uses them."""
-        before, _, after = skill_table(text)
-        heads = sections(after, "##")
-        body = "\n".join(heads[name] for name in SHARED_SECTIONS.get(path) or heads) if heads else before + after
-        return AUTO_TASK_ONLY.sub("", re.sub(r"```.*?```", "", body, flags=re.S))
-
-    def test_each_shared_reference_has_its_table(self):  # AC-6, AC-4: one row per placeholder, both cells, each row used
-        for path, text in SHARED_WITH_TEAM.items():
-            with self.subTest(path=path.name):
-                preamble = text.split("\n## ", 1)[0]
-                self.assertEqual(text.count(SKILL_VALUES_HEAD), 1, "one table")
-                self.assertIn(SKILL_VALUES_HEAD, preamble, "at the top, before the first section")
-                before, table, after = skill_table(text)
-                assert_words(self, before, ("`auto:team`", "`<…>` の置き換えにしてあり", "動いているスキルの列のものを入れる", "置き換え1つにつき1行"))
-                rows = skill_rows(text)  # each row is one placeholder and its two cells
-                self.assertEqual(len(rows), len(table.strip().splitlines()) - 2, "no two rows of one placeholder")
-                self.assertNotIn("順に対応", table, "no row of names that pair up by their order")
-                labels = {re.match(r"\| `(<[^`<>]+>)`", line).group(1): line.split("|")[1] for line in table.strip().splitlines()[2:]}
-                for key, cells in rows.items():
-                    with self.subTest(key=key):
-                        self.assertTrue(cells[1], "auto:team's cell")
-                        # auto:task's cell is empty only for an argument it does not add, and the row says what empty means
-                        self.assertTrue(cells[0] or "空の欄は、前の空白ごと何も入れない" in labels[key], "auto:task's cell")
-                        self.assertIn(key, before + after, "the row is used")
-        self.assertEqual({path.name for path in SHARED_WITH_TEAM},
-                         {"git.md", "notify.md", "settings.md", "github-pr.md", "checks.md", "writers.md", "prepare.md", "state.md"})
-
-    def test_one_placeholder_the_same_everywhere(self):  # AC-4: a placeholder means the same in every table, and has its row where used
-        cells: dict[str, dict[str, tuple[str, str]]] = {}
-        for path, text in SHARED_WITH_TEAM.items():
-            for key, row in skill_rows(text).items():
-                cells.setdefault(key, {})[path.name] = row
-        for key, places in cells.items():
-            with self.subTest(key=key):
-                self.assertEqual(len(set(places.values())), 1, places)
-        for path, text in SHARED_WITH_TEAM.items():
-            before, _, after = skill_table(text)
-            for key in cells:
-                if key in before + after:
-                    with self.subTest(path=path.name, key=key):
-                        self.assertIn(key, skill_rows(text), "a placeholder used here has its row here")
-
-    def test_no_auto_task_names_in_the_shared_sections(self):  # AC-4, AC-6: what changes by skill is a placeholder of the table
-        values = {row[0][1:-1] for text in SHARED_WITH_TEAM.values() for row in skill_rows(text).values() if re.fullmatch(r"`[^`]+`", row[0])}
-        self.assertTrue({"claude/", "auto-task.", "Auto-Task", "~/.config/ip-auto", "AUTO_TASK_", "auto:setup"} <= values)
-        values.add("<!-- auto:task ")  # auto:task's PR mark: written out only where auto:task alone reads it (the 1st and 2nd ways to find PRs)
-        names = re.compile(r"(?:SKILL\.md |result\.md |subagents\.md |通知)(?:の (?:Step \d+|\d+-\d+)(?: の \d+)? )?の「"  # another skill's places
-                           r"|state\.md の「(?!bot の出力に従うか」)"                                                   # state.md's own, but the shared one
-                           r"|Step \d+|(?<![\d-])\d+-\d+(?![\d-])"                                                     # auto:task's steps
-                           r"|調査係|実装係|修正係"                                                                    # auto:task's agents (まとめ役 is both's)
-                           r"|「(?:環境の問題|直しても収まらない|人の判断が要る)」")                                    # auto:task's stops
-        for path, text in SHARED_WITH_TEAM.items():
-            body = self.shared_body(path, text)
-            with self.subTest(path=path.name):
-                self.assertTrue(body.strip())
-                found = [value for value in sorted(values) if re.search(rf"(?<![\w.]){re.escape(value)}", body)]  # not `.claude/settings.json`
-                self.assertEqual(found, [], "auto:task's values are placeholders")
-                self.assertEqual(names.findall(re.sub(r"`[^`\n]*`", "", body)), [], "auto:task's names are placeholders")
-        # the parts only auto:task uses are its own: the 1st and 2nd ways to find PRs (the 1st keeps to auto:task's prefix, which an
-        # auto:team branch in its team's form would not have), and the approvals it counts before a merge
-        heads = sections(PR, "##")
-        self.assertIn("1つ目（`auto:task` だけが使う）は開いている PR を、", heads["PR を探す"])
-        self.assertIn("2つ目（`auto:task` だけが使う）は、自分の作った閉じた Issue と PR から", heads["PR を探す"])
-        self.assertIn("**今の head への承認**（`auto:task` だけが使う）: ", heads["レビュー"])
-        self.assertEqual(sum(len(AUTO_TASK_ONLY.findall(text)) for text in SHARED_WITH_TEAM.values()), 3)
-        self.assertIn("「PR を探す」の3・4つ目", PR.split("\n## ", 1)[0], "auto:team names the ways it uses")
-
-    def test_git_values(self):  # AC-6: the values put in where the text has them, the names of the places as before
-        rows = skill_rows(GIT)
-        self.assertEqual({key: rows[key] for key in ("<ブランチの接頭辞>", "<作業場所の印>", "<トレーラーのキー>")},
-                         {"<ブランチの接頭辞>": ("`claude/`", "`auto-team/`"), "<作業場所の印>": ("`auto-task.`", "`auto-team.`"),
-                          "<トレーラーのキー>": ("`Auto-Task`", "`Auto-Team`")})
-        heads = sections(GIT, "##")
-        shared = ("共通", "ブランチ名", "作業場所を作る・push する・消す", "レビューとコミットに入れるファイル")  # kept: auto:team names them
-        self.assertIn("「" + "」「".join(shared) + "」を使う（「断られたとき」は使わない）", GIT.split("\n## ", 1)[0])
-        # 「断られたとき」 is auto:task's alone: it sorts a push's refusals by their output, and auto:team stops the unit whatever the
-        # reason (docs/specs/2026-12-11-auto-team.md 「共有する参照ファイル」, 2026-12-17)
-        self.assertEqual(list(heads), ["共通", "ブランチ名", "作業場所を作る・push する・消す", "断られたとき", "レビューとコミットに入れるファイル"])
-        self.assertEqual(rows["<push が断られたとき>"], ("`git.md` の「断られたとき」で分ける", "`auto:team` の「例外の扱い」のとおり止める（理由を問わない。flow.md の「コミットと push」の「push」）"))
-        # where the unit is stopped and where the run is (before or after the lock) is told in one place, 「例外の扱い」
-        self.assertIn("断られたら `<push が断られたとき>`。", labeled(heads["作業場所を作る・push する・消す"], "push"))
-        self.assertNotIn("「断られたとき」", "\n".join(heads[name] for name in shared), "the shared sections send auto:team nowhere near it")
-        for name in shared:
-            with self.subTest(section=name):
-                self.assertNotRegex(heads[name], r"claude/|auto-task\.|Auto-Task", "what changes by skill comes from the table")
-        self.assertIn("'<ブランチの接頭辞>[a-z0-9]+", code_line(heads["ブランチ名"], r"'<ブランチ名>'"))
-        made = code_blocks(heads["作業場所を作る・push する・消す"])[0]
-        self.assertIn("mktemp -d '<作業場所の置き場所>/<作業場所の印>XXXXXX'", made)
-        self.assertIn("'HEAD:refs/heads/<<新しいブランチ> | PR のブランチ | PR の無いブランチ>'", made)
-        # the first push's name: auto:task's form as before; auto:team's is the one its 「着手:」 holds (a team's form may differ),
-        # named in one place, its 「印の名前」
-        self.assertEqual(rows["<新しいブランチ>"], ("`<ブランチの接頭辞><キー>--<短い名前>`", "`着手:` に書いたブランチ（`auto:team` の「印の名前」の「ブランチ」）"))
-        self.assertIn("'HEAD:refs/heads/<claude/<キー>--<短い名前> | PR のブランチ | PR の無いブランチ>'",
-                      code_blocks(sections(skill_reading(GIT, 0), "##")["作業場所を作る・push する・消す"])[0])
-        self.assertIn("最後の段落に `<トレーラーのキー>: <キー>` の行（トレーラー）を入れる", labeled(heads["レビューとコミットに入れるファイル"], "コミット"))
-        # the names: auto:task's as the text had them, auto:team's beside them
-        self.assertEqual({key: cells for key, cells in rows.items() if not cells[0].startswith("`")}, {
-            "<止め方: 人の判断>": ("SKILL.md の「人の判断が要る」", "`auto:team` の「人の判断が要る」"),
-            # auto:team stops a unit one way, whatever went wrong (docs/specs/2026-12-11-auto-team.md 「例外の扱い」, AC-18)
-            "<止め方: 作業単位の失敗>": ("SKILL.md の「直しても収まらない」", "`auto:team` の「例外の扱い」"),
-            "<止め方: 環境>": ("SKILL.md の「環境の問題」", "`auto:team` の「例外の扱い」"),
-            "<止めた知らせの書き先>": ("止めたコメント（SKILL.md の「止め方」）", "判断待ちの問い（waiting.md の「出し方」）"),
-            "<印の決まり>": ("SKILL.md の「PR の印と作業場所」", "`auto:team` の「印の名前」"),
-            # where the worktrees and the temporary files go: one absolute path each skill works out (auto:task's follows TMPDIR's links)
-            "<作業場所の置き場所>": ("SKILL.md の「作業場所」で控えたもの", "runtime.md の「作業場所の置き場所」で控えたもの"),
-            "<手順: 準備>": ("SKILL.md の Step 1", "`auto:team` の「準備する」"),
-            "<依存の出どころ>": ("調査係が返した `install`", "contract.md の「作業ツリーの準備」"),
-            "<依存を入れるとき>": ("SKILL.md の「作業場所」", "`auto:team` の「作業場所」"),
-            "<レビューに渡すファイル>": ("実装係が返した `changed_files`", "flow.md の「渡すファイル」の一覧"),
-            "<再開の方針>": ("再開の方針（SKILL.md の「再開」）", "受け取った答え（waiting.md の「再開」）"),
-            "<手順: レビュー>": ("SKILL.md の「3-3. レビュー」", "quality.md の「流れ」、pr.md の「直す」"),
-            "<呼び直しの数え方>": ("SKILL.md の「直しても収まらない」の回数", "quality.md の「流れ」の周の数"),
-            "<手順: コミット>": ("SKILL.md の「3-4. コミット・push・PR 作成」", "flow.md の「確かめ」"),
-        })
-        task, team = skill_reading(GIT, 0), skill_reading(GIT, 1)
-        assert_words(self, task, ("印を付けずに SKILL.md の「人の判断が要る」で止め、止めたコメント（SKILL.md の「止め方」）にファイル名を書く",
-                                  "依存を入れるコマンド（調査係が返した `install`。ロックファイルどおりに入れるもの）", "いつ実行するかは SKILL.md の「作業場所」にある",
-                                  "失敗したら SKILL.md の「環境の問題」で扱う", "やり直しても通らないので SKILL.md の「直しても収まらない」で止める",
-                                  "**レビューの前**: 実装係が返した `changed_files` を、そのまま1〜3つ目に同じに渡す",
-                                  "`review:loop` を呼び直す（SKILL.md の「3-3. レビュー」。呼び直しは SKILL.md の「直しても収まらない」の回数に数える）",
-                                  "SKILL.md の「3-4. コミット・push・PR 作成」のとおり扱う", "このスキルのブランチの形である（SKILL.md の「PR の印と作業場所」）"))
-        assert_words(self, team, ("印を付けずに `auto:team` の「人の判断が要る」で止め、判断待ちの問い（waiting.md の「出し方」）にファイル名を書く",
-                                  "依存を入れるコマンド（contract.md の「作業ツリーの準備」。ロックファイルどおりに入れるもの）",
-                                  # a failed install stops the unit like any other exception, not split by its output
-                                  "失敗したら `auto:team` の「例外の扱い」で扱う", "**レビューの前**: flow.md の「渡すファイル」の一覧を、そのまま1〜3つ目に同じに渡す",
-                                  "`auto:team` の「準備する」で止まる"))
-
-    def test_prepare_values(self):  # AC-6: auto:team's preparation uses all of prepare.md and cleans up its own worktrees
-        rows = skill_rows(PREPARE)
-        self.assertEqual(rows["<作業場所の印>"], skill_rows(GIT)["<作業場所の印>"], "one mark")
-        heads = sections(PREPARE, "##")
-        shared = ("確かめること", "取ってくる", "手元のチェックアウトの印", "前の実行の作業場所を片付ける")
-        self.assertEqual(list(heads), list(shared), "auto:team uses every section")
-        self.assertIn("`auto:team` の「準備する」も「確かめること」（設定を先に決めることと「動かすアカウント」）「取ってくる」「手元のチェックアウトの印」「前の実行の作業場所を片付ける」を使う",
-                      PREPARE.split("\n## ", 1)[0])
-        self.assertIn("パスの最後の名前が `<作業場所の印>`（冒頭の表）で始まり", heads["前の実行の作業場所を片付ける"])
-        for name in shared:
-            with self.subTest(section=name):
-                self.assertNotIn("auto-task.", heads[name], "the mark comes from the table")
-        self.assertEqual({key: cells[1] for key, cells in rows.items()}, {
-            "<作業場所の印>": "`auto-team.`", "<取ってくるときの引数>": "`--prune`", "<手順: 準備>": "`auto:team` の「準備する」",
-            "<手順: 通知>": "`auto:team` の「通知する」", "<引数の表>": "`auto:team` の「引数」の表",
-            "<結果の設定の行>": "forms.md の「実行の結果」の「設定」の行", "<止め方: 環境>": "`auto:team` の「例外の扱い」",
-            # a mismatch of the checkout's mark: auto:task ends the run, auto:team stops as it stops for any exception
-            # (docs/specs/2026-12-11-auto-team.md 「例外の扱い」, AC-18)
-            "<手元の印が違うとき>": "`auto:team` の「例外の扱い」のとおりにする"})
-        mismatch = sections(skill_reading(PREPARE, 1), "##")["手元のチェックアウトの印"]
-        self.assertIn("違えば、手元に書き込まれたもの（係か人が書いた）には触れずに、push せず、`auto:team` の「例外の扱い」のとおりにする。", mismatch)
-        self.assertNotRegex(mismatch, r"SKILL\.md|Step \d|その実行を終える", "nothing of auto:task's in auto:team's reading")
-        assert_words(self, skill_reading(PREPARE, 0), ("- 設定: SKILL.md の「引数」の表のすべての項目の値を", "（result.md の「実行の結果」の「設定」の行に書く）",
-                                                       "をせずに SKILL.md の Step 1 を終える", "\nSKILL.md の Step 1 で1回行う（"))
-        # auto:team's dedicated clone keeps no tracking ref of a branch origin no longer has; auto:task's fetch is as before
-        self.assertEqual(rows["<取ってくるときの引数>"][0], "", "auto:task adds nothing")
-        fetches = {column: [line for line in code_blocks(sections(skill_reading(PREPARE, column), "##")["取ってくる"])[0].splitlines() if " fetch " in line]
-                   for column in (0, 1)}
-        self.assertEqual(fetches, {
-            0: ["unset <外す名前の並び> && git -C '<起動したディレクトリ>' fetch origin '+refs/heads/*:refs/remotes/origin/*'",
-                "unset <外す名前の並び> && git -C '<起動したディレクトリ>' fetch --unshallow origin '+refs/heads/*:refs/remotes/origin/*'"],
-            1: ["unset <外す名前の並び> && git -C '<起動したディレクトリ>' fetch --prune origin '+refs/heads/*:refs/remotes/origin/*'",
-                "unset <外す名前の並び> && git -C '<起動したディレクトリ>' fetch --unshallow --prune origin '+refs/heads/*:refs/remotes/origin/*'"]})
-
-    def test_pr_values(self):  # the reads auto:team uses: its PRs found by the branch and the URL it wrote down, not by a prefix; its writes
-        rows = skill_rows(PR)
-        preamble = PR.split("\n## ", 1)[0]
-        assert_words(self, preamble, ("`auto:team` も「共通」「リポジトリ」", "「PR を探す」の3・4つ目",
-                                      "「PR の状態を見る」「チェックの結果」「レビュー」「行のコメント」と「会話のコメント」の1つ目", "「返信」と「PR の本文を直す」を使う",
-                                      "`auto:team` は本文の書き戻しとほかの書く操作を `gh pr` で行う（pr.md の「PR の操作」）"))
-        self.assertNotIn("1・3・4つ目", preamble, "the 1st way keeps to a prefix, and auto:team's branch may be its team's form")
-        heads = sections(PR, "##")
-        lines = code_blocks(heads["PR を探す"])[0].splitlines()
-        # the 1st and 2nd ways are auto:task's alone, its values written out: one prefix (git.md's) and one mark
-        self.assertIn(f'startswith("{skill_rows(GIT)["<ブランチの接頭辞>"][0][1:-1]}")', lines[0], "one prefix: git.md's")
-        self.assertEqual([line.count('contains("<!-- auto:task ")') for line in lines[:2]], [1, 1])
-        self.assertNotIn("startswith", "\n".join(lines[2:]), "the ways auto:team uses look at no prefix")
-        self.assertFalse({"<ブランチの接頭辞>", "<本文の印>", "<このスキルの PR>"} & set(rows), "no cell of auto:team's that it never reads")
-        for name in PR_SHARED:
-            with self.subTest(section=name):
-                self.assertIn(name, heads)
-                if name == "PR を探す":  # its 1st and 2nd lines are auto:task's: its open PRs, and its closed PRs not yet marked done
-                    shared = AUTO_TASK_ONLY.sub("", re.sub(r"```.*?```", "", heads[name], flags=re.S)) + "\n".join(lines[i] for i in (2, 3))
-                else:
-                    shared = AUTO_TASK_ONLY.sub("", heads[name])
-                self.assertNotRegex(shared, r"claude/|auto-task|auto:task", "what changes by skill comes from the table")
-        self.assertEqual({key: cells[1] for key, cells in rows.items() if not cells[1].startswith(("`<", "`mktemp "))}, {
-            "<止め方: 作業単位の失敗>": "`auto:team` の「例外の扱い」", "<止め方: 環境>": "`auto:team` の「例外の扱い」",
-            "<ブランチ名の確かめ>": "`auto:team` の「ブランチ」",
-            "<ブランチの PR を見る所>": "flow.md の「実装〜PR」", "<書いた PR を読む所>": "pr.md の「マージ・閉じた後」",
-            "<指摘の分け方>": "pr.md の「PR の指摘への対応」",
-            "<API に断られたとき>": "`auto:team` の「例外の扱い」のとおり止める（理由を問わない）"})
-        # 「断られたとき」 is auto:task's alone, as git.md's is: it sorts the API's refusals by their code, and auto:team stops the unit
-        # whatever the reason (docs/specs/2026-12-11-auto-team.md 「例外の扱い」: no sorting of failures by their output)
-        self.assertIn("を使う（「断られたとき」は使わない）。", preamble)
-        self.assertEqual(rows["<API に断られたとき>"][0], "`github-pr.md` の「断られたとき」で分ける")
-        self.assertIn("断られたとき", heads)
-        self.assertNotIn("断られたとき", PR_SHARED)
-        self.assertNotIn("「断られたとき」", "\n".join(heads[name] for name in PR_SHARED), "the shared sections send auto:team nowhere near it")
-        self.assertEqual(labeled(sections(skill_reading(PR, 1), "##")["共通"], "断られたとき"),
-                         ": 返った `message` と状態コードを控え、`auto:team` の「例外の扱い」のとおり止める（理由を問わない）。")
-        self.assertIn("404 か `none` なら権限が無い（404 は断られたのではなく、権限が無いという答え）", heads["レビュー"], "an answer, read alike by both")
-        # the temporary files go under the place of the worktrees (git.md's `<作業場所の置き場所>`), one per skill's mark, so that one
-        # Edit rule for the place lets the Write tool through under permission rules (a path through a link is refused)
-        self.assertEqual(rows["<一時ファイルを作る>"], ("`mktemp '<作業場所の置き場所>/auto-task-file.XXXXXX'`", "`mktemp '<作業場所の置き場所>/auto-team-file.XXXXXX'`"))
-        self.assertIn("リポジトリの外の一時ファイル（`<一時ファイルを作る>` で作る）に書く", heads["共通"])
-        task = sections(skill_reading(PR, 0), "##")
-        assert_words(self, task["PR を探す"], ("1つ目（`auto:task` だけが使う）は開いている PR を、SKILL.md の「このスキルの PR」の作者・ブランチ・本文の印で絞ったもの",
-                                               "本文の印を見る（SKILL.md の「PR の無いブランチ」「未着手」）", "チケットに書いた URL の PR（state.md の「チケットに書いた PR」）",
-                                               "返った `head` は、SKILL.md の「ブランチ名」の形に合うものだけを"))
-        assert_words(self, task["断られたとき"], ("403・404 は権限か環境の問題として扱う（SKILL.md の「環境の問題」）", "SKILL.md の「直しても収まらない」で止める"))
-        self.assertIn("返信の印で対応済みかを見分ける（state.md の「PR の指摘を分ける」）", task["返信"])
-
-    def test_settings_values(self):  # AC-6, AC-7: the items, the heading, the variables' prefix and the place, as the script has them
-        rows = skill_rows(SETTINGS)
-        self.assertEqual(rows, {
-            "<引数の表>": ("SKILL.md の「引数」の表", "`auto:team` の「引数」の表"), "<止め方: 環境>": ("SKILL.md の「環境の問題」", "`auto:team` の「例外の扱い」"),
-            "<守ること>": ("SKILL.md の「守ること」", "`auto:team` の「守ること」"),
-            "<結果の設定の行>": ("result.md の「実行の結果」の「設定」の行", "forms.md の「実行の結果」の「設定」の行"),
-            "<置き場所のディレクトリ>": ("`~/.config/ip-auto`", "`~/.config/ip-auto-team`"), "<見出し>": ("`# auto:task の設定`", "`# auto:team の設定`"),
-            "<環境変数の接頭辞>": ("`AUTO_TASK_`", "`AUTO_TEAM_`"), "<もう一方の接頭辞>": ("`AUTO_TEAM_`", "`AUTO_TASK_`"),
-            "<設定を書くスキル>": ("`auto:setup`", "`auto:team-setup`")})
-        self.assertIn("`auto:setup` は `auto:task` の、`auto:team-setup` は `auto:team` の列", SETTINGS.split("\n## ", 1)[0])
-        script = SETTINGS_SCRIPT.read_text(encoding="utf-8")
-        # the script's one place for the values that change by skill: its table of skills, one line each, in the table's order
-        table = re.search(r"(?ms)^done <<'SKILLS'\n(.*?)^SKILLS$", script)
-        self.assertIsNotNone(table, "the script's table of skills")
-        lines = table.group(1).splitlines()
-        self.assertEqual([line.split(" ", 1)[0] for line in lines], ["task", "team"])
-        places = []
-        for (skill, column), line in zip((("task", 0), ("team", 1)), lines):
-            with self.subTest(skill=skill):
-                found = re.fullmatch(rf"{skill} (\S+) (\S+) (\S+) (.+)", line)
-                self.assertIsNotNone(found, line)
-                place, twin, prefix, heading = found.groups()
-                self.assertEqual((f"`~/.config/{place}`", f"`{heading}`", f"`{prefix}`"),
-                                 (rows["<置き場所のディレクトリ>"][column], rows["<見出し>"][column], rows["<環境変数の接頭辞>"][column]))
-                # the glob that finds a twin of the place in another case is the place's name, every letter in either case
-                self.assertEqual(twin, "".join(f"[{c.lower()}{c.upper()}]" if c.isalpha() else c for c in place))
-                places.append((place, twin))
-                # slack-webhook-env may hold no name of either skill's variables (settings.md 「値の確かめ」): each skill reads both
-                # prefixes, its own and the other's, and the other's cell is the other column's prefix
-                self.assertEqual(rows["<もう一方の接頭辞>"][column], rows["<環境変数の接頭辞>"][1 - column])
-                reading = skill_reading(SETTINGS, column)
-                for other in lines:
-                    self.assertIn(f"`{other.split(' ')[3]}…`", reading, "the names Webhook's variable may not have")
-        (task, task_twin), (team, team_twin) = places
-        self.assertFalse(fnmatch.fnmatchcase(team, task_twin) or fnmatch.fnmatchcase(task, team_twin), "neither place is the other's twin")
-        self.assertIn("`auto:team`・`auto:team-setup` は、`--` の前に `--skill team` も足す（無ければ `--skill task`。", labeled(sections(SETTINGS, "##")["スクリプト"], "渡し方"))
-        # the rules of auto:team's own items are written once, with the rest of the checks
-        team_items = labeled(sections(SETTINGS, "##")["値の確かめ"], "`auto:team` の項目の形")
-        assert_words(self, team_items, ("`run` は `cloud`・`local`", "`dry-run` は `on`・`off`",
-                                        "`max-units`・`max-failures`・`daily-units`・`max-waiting`・`lock-hours` は1以上の整数",
-                                        "`inbox` は受け箱の名前（40 字まで", "受け箱の URL（`https://claude.ai/artifact/<id>`",
-                                        "「URL らしい値」の例外にする", "`run` が `cloud` で `max-units` が 2 以上なら誤りとする"))
-        self.assertIn("例外は `auto:team` の `inbox` の受け箱の URL だけで、値に書けて伏せない", labeled(sections(SETTINGS, "##")["値の確かめ"], "URL らしい値"))
-        team_reading = sections(skill_reading(SETTINGS, 1), "##")
-        assert_words(self, team_reading["置き場所"], ("`~/.config/ip-auto-team/config.md`", "`~/.config/ip-auto-team/<host>/<owner>/<repo>.md`",
-                                                   "ただし `auto:team-setup` が、パスを作れずに"))
-        self.assertIn("見出し `# auto:team の設定` の下に", team_reading["ファイルの形"])
-
-    def test_notify_and_checks_values(self):  # AC-6: who sends, what it carries and where the settings are, by skill
-        self.assertEqual(skill_rows(NOTIFY), {
-            "<引数の表>": ("SKILL.md の「引数」の表", "`auto:team` の「引数」の表"), "<通知の形>": ("result.md の「通知」", "forms.md の「通知」"),
-            "<結果の通知の行>": ("result.md の「実行の結果」の「通知」の行", "forms.md の「実行の結果」の「通知」の行"),
-            "<止め方: 環境>": ("SKILL.md の「環境の問題」", "`auto:team` の「例外の扱い」"), "<設定を書くスキル>": ("`auto:setup`", "`auto:team-setup`")})
-        self.assertEqual({key: cells[1] for key, cells in skill_rows(CHECKS).items()}, {
-            "<チェックを読む手順>": "pr.md の「PR の指摘への対応」", "<止め方: 環境>": "`auto:team` の「例外の扱い」",
-            # a check that fails again after its fix counts toward state.md's 「PR の行き来の上限」 (its 「同じチェック」), whose stop is the one here
-            "<止め方: 行き来の上限>": "`auto:team` の「人の判断が要る」", "<人の操作を待つ知らせ>": "`auto:team` の「例外の扱い」",
-            # auto:team reads the checks only to fix the failures to fix
-            "<チェック無しを書く所>": "書かない（pr.md の「チェックの失敗」は直す失敗だけを扱う）"})
-        checks = skill_reading(CHECKS, 0)
-        assert_words(self, checks, ("いつ使うかは SKILL.md の Step 2 にある", "チェック無しは終わって成功したものと扱い、SKILL.md の報告とレビューを依頼する通知に書く",
-                                    "直した後にまた失敗したもの（SKILL.md の「直しても収まらない」）に数えない", "- 知らせるのは、SKILL.md の「人の操作を待つ PR の知らせ」のとおりにする"))
-
-    def test_state_values(self):  # AC-4, AC-17: state.md shares 「bot の出力に従うか」 and 「PR の行き来の上限」, with this skill's cells from its table
-        self.assertEqual(skill_rows(STATE), {
-            "<印の決まり>": skill_rows(GIT)["<印の決まり>"],
-            "<数え直す起点>": ("`auto-stopped` を最後に付けた・外した記録（SKILL.md の「再開」）",
-                         "自分の最後の `[auto:team] 判断待ち:` の問いに答えが来たとき（答えで再開するまで、その作業単位では push も返信もしないので、"
-                         "その `判断待ち:` のコメントの時刻で数える）"),
-            # auto:task stops as when a fix does not settle; auto:team asks a person (the spec's 「回数の上限」, AC-17)
-            "<止め方: 行き来の上限>": (skill_rows(GIT)["<止め方: 作業単位の失敗>"][0], skill_rows(GIT)["<止め方: 人の判断>"][1])})
-        self.assertIn("`auto:team` も「bot の出力に従うか」と「PR の行き来の上限」を使う（`auto:team` はチケットを課題として読む）", STATE.split("\n## ", 1)[0])
-        self.assertIn("印の無い自分の書き込みを含む。SKILL.md の「PR の印と作業場所」の印のある書き込みは数えない",
-                      sections(skill_reading(STATE, 0), "##")["bot の出力に従うか"])
-        self.assertIn("印の無い自分の書き込みを含む。`auto:team` の「印の名前」の印のある書き込みは数えない",
-                      sections(skill_reading(STATE, 1), "##")["bot の出力に従うか"])
+class FollowedWritersTest(unittest.TestCase):
 
     def test_followed_writers_in_one_place(self):  # AC-8: SKILL.md's 「従う書き手」 is writers.md's, pointed at by name
         self.assertNotIn("**従う書き手**", SKILL)
         self.assertEqual(WRITERS.count("**従う書き手**"), 1)
         self.assertIn("`references/writers.md` の「従う書き手」の文だけにする", sections(SKILL, "##")["守ること"])
         preamble = WRITERS.split("**従う書き手**", 1)[0]
-        assert_words(self, preamble, ("`auto:task` と `auto:team`", "同じ決まりとして state.md の「bot の出力に従うか」にある"))
-        self.assertEqual(skill_rows(WRITERS), {
-            "<見る頼み>": ("SKILL.md の「見る」", "`auto:team` の「見る」"), "<このスキルの PR>": ("SKILL.md の「このスキルの PR」", "`auto:team` の「印の名前」"),
-            "<従わない文を載せる所>": ("通知の「人の判断が要る指摘」", "forms.md の「従わなかった文」"),
-            "<文を渡す係>": ("調査係・実装係", "roles.md の「どの係にも渡す決まり」の係")})
-        assert_words(self, labeled(skill_reading(WRITERS, 0), "従う書き手"), ("印がそれを指す PR は SKILL.md の「このスキルの PR」に数えない",
+        assert_words(self, preamble, ("`auto:task` が", "同じ決まりとして state.md の「bot の出力に従うか」にある"))
+        assert_words(self, labeled(WRITERS, "従う書き手"), ("印がそれを指す PR は SKILL.md の「このスキルの PR」に数えない",
                                                                           "（SKILL.md の「見る」で書き手ごとに確かめる）", "直さずに、通知の「人の判断が要る指摘」に載せる",
                                                                           "調査係・実装係には、従う書き手の文だけを要求として渡す"))
         for path, text in COMMAND_DOCS:  # every place that names the rule names where it is now
@@ -1700,7 +1359,7 @@ class BaseNameTest(unittest.TestCase):
         self.passing = labeled(sections(GIT, "##")["共通"], "値の渡し方")
 
     def test_two_checks(self):
-        assert_words(self, self.passing, ("このスキルのブランチ（`<ブランチの接頭辞>` で始まるもの）は下の「ブランチ名」の2つ目が通るもの",
+        assert_words(self, self.passing, ("このスキルのブランチ（`claude/` で始まるもの）は下の「ブランチ名」の2つ目が通るもの",
                                           "ベースと既定のブランチ（`<ベース>`・`<既定のブランチ>`）は `unset <外す名前の並び> && git -C '<起動したディレクトリ>' check-ref-format --branch '<名前>'` が通り、名前そのものを出すもの",
                                           "下の「パスに入れる名前」で符号化したもの（`<URL エンコードしたベース>`）"))
         assert_words(self, labeled(sections(GIT, "##")["共通"], "パスに入れる名前"),
@@ -1787,13 +1446,9 @@ class BranchNameTest(unittest.TestCase):
         self.assertIn("ブランチ名のキーがほかのチケットと重なった", labeled(step("新しいチケット"), "未着手"))
 
     def test_the_form(self):  # only `<prefix><key>--<short name>` passes; `-z` keeps a name with a newline from passing line by line
-        # AC-6: the prefix comes from the table at the top of git.md (auto:task's `claude/`, auto:team's `auto-team/`), the rule is one
-        prefixes = skill_rows(GIT)["<ブランチの接頭辞>"]
-        self.assertEqual(prefixes, ("`claude/`", "`auto-team/`"))
-        self.assertIn("'<ブランチの接頭辞>[a-z0-9]+(-[a-z0-9]+)*--[a-z0-9]+(-[a-z0-9]+)*'", self.form)
-        task, team = (prefix.strip("`") for prefix in prefixes)
-        for prefix, other in ((task, team), (team, task)):
-            form = self.form.replace("<ブランチの接頭辞>", prefix)
+        self.assertIn("'claude/[a-z0-9]+(-[a-z0-9]+)*--[a-z0-9]+(-[a-z0-9]+)*'", self.form)
+        for prefix, other in (("claude/", "auto-team/"),):  # auto:team's branches are not auto:task's
+            form = self.form
             for name in (f"{prefix}proj-12--fix-login", f"{prefix}owner-repo-3--a"):
                 with self.subTest(prefix=prefix, good=name):
                     self.assertEqual(self.run_line(form, "'<ブランチ名>'", name).returncode, 0)
@@ -1946,7 +1601,7 @@ class CommandTest(unittest.TestCase):
                      ("AI が書き写さずにパイプで次の git に渡す", "NUL", "書き写すと別のパスになる"))
 
     def test_only_the_given_files_are_marked(self):  # a directory expands to every file under it, `.env` included: mark only exact matches
-        body = sections(as_task(GIT), "##")["レビューとコミットに入れるファイル"]
+        body = sections(GIT, "##")["レビューとコミットに入れるファイル"]
         before = labeled(body, "レビューの前")
         # the name check looks only at the new files git lists: a tracked `.env.example` is already in, an ignored `.env` never goes in
         assert_words(self, before, ("実装係が返した `changed_files` を、そのまま1〜3つ目に同じに渡す", "追跡しているファイルと無視されたファイルは、どれにも出ない",
@@ -2089,7 +1744,7 @@ class CommandTest(unittest.TestCase):
         self.assertIn("git.md の「コマンドを走らせる場所」のとおりその中で行う", labeled(sections(SKILL, "##")["PR の印と作業場所"], "作業場所"))
 
     def test_the_persons_checkout_is_watched(self):  # AC-33: a slip into the person's checkout ends the run before the PR is pushed
-        body = sections(as_task(PREPARE), "##")["手元のチェックアウトの印"]
+        body = sections(PREPARE, "##")["手元のチェックアウトの印"]
         calls = code_blocks(body)[0].splitlines()
         self.assertEqual(calls[0], "git -C '<起動したディレクトリ>' rev-parse --show-toplevel")
         # git.md 「Webhook の環境変数を渡さない」: the status, the diff and the hashes run git's settings' programs (a clean filter);
@@ -2241,7 +1896,7 @@ class PrReferenceTest(unittest.TestCase):
 
     def test_check_conclusions(self):  # only a real failure makes the skill change code
         self.assertIn("`checks.md`", sections(PR, "##")["チェックの結果"], "how to read the checks lives in checks.md")
-        body = sections(as_task(CHECKS), "##")["読み方"]
+        body = sections(CHECKS, "##")["読み方"]
         assert_words(self, labeled(body, "コードを直す失敗"), ("`failure`", "`error`"))
         later = labeled(body, "直さない結論")
         assert_words(self, later, ("`cancelled`", "`timed_out`", "`startup_failure`", "`stale`", "`action_required`",
@@ -2265,7 +1920,7 @@ class PrReferenceTest(unittest.TestCase):
 
     def test_no_checks_is_not_success(self):  # a head with no check run and no status is not passed before CI starts
         self.assertRegex(code_blocks(sections(PR, "##")["チェックの結果"])[0], r"commits/<head の sha>/check-suites'.*latest_check_runs_count")
-        body = sections(as_task(CHECKS), "##")["読み方"]
+        body = sections(CHECKS, "##")["読み方"]
         assert_words(self, labeled(body, "終わった"), ("suite", "`created_at`", "`completed`", "1時間"))
         none = labeled(body, "チェックが無い")
         assert_words(self, none, ("0件", "まだ始まっていない", "push の時刻から1時間は", "次の実行を待つ", "ベースの今の先頭", "head の1つ前のコミット",
@@ -2284,7 +1939,7 @@ class PrReferenceTest(unittest.TestCase):
 
     def test_push_only_actions(self):  # AC-30: which checks of either commit never run on a PR, read from the run and its workflow
         self.assertNotIn("push でだけ走る Actions", "\n".join(text for _, text in DOCS))
-        body = sections(as_task(CHECKS), "##")["PR で走らない Actions"]
+        body = sections(CHECKS, "##")["PR で走らない Actions"]
         self.assertEqual(code_blocks(body)[0].strip(), "gh api -X GET 'repos/<owner>/<repo>/actions/runs' --paginate -F per_page=100 "
                          "-f head_sha='<比べるコミットの sha>' --jq '.workflow_runs[] | {check_suite_id, event, path}'")
         # whatever started the run (a push, a schedule, a comment), a workflow with no PR trigger never runs on the PR's head; a new PR's
@@ -2300,7 +1955,7 @@ class PrReferenceTest(unittest.TestCase):
         self.assertIn("suite: .check_suite.id", code_blocks(sections(PR, "##")["チェックの結果"])[0], "each check run names its suite")
 
     def test_check_definitions(self):  # AC-30: the workflows that run on a PR, and the checks the base requires
-        body = sections(as_task(CHECKS), "##")["PR で走るチェックの定義"]
+        body = sections(CHECKS, "##")["PR で走るチェックの定義"]
         calls = code_blocks(body)[0]
         assert_words(self, calls, ("'repos/<owner>/<repo>/contents/.github/workflows' -f ref='<head の sha | ベースの先頭の sha>'", "application/vnd.github.raw",
                                    "'repos/<owner>/<repo>/branches/<URL エンコードしたベース>'", ".protection.required_status_checks.contexts",
@@ -2327,7 +1982,7 @@ class PrReferenceTest(unittest.TestCase):
         assert_words(self, update, ("親が2つ", "ベースの側", "コンフリクトなし", "tree", "同じ", "使えない", "承認を数えない"))
 
     def test_pointers_name_their_document(self):  # a reference names the section of another file with that file's name
-        lines = as_task(PR).splitlines()
+        lines = PR.splitlines()
         edited = next(line for line in lines if "`updated_at`（コメントを最後に編集した時刻" in line)
         assert_words(self, edited, ("レビューの本文には無い", "state.md の「bot の出力に従うか」"))
         reply = next(line for line in lines if line.startswith("行のコメントはそのスレッドに返信する"))
@@ -2342,7 +1997,7 @@ class PrReferenceTest(unittest.TestCase):
                 self.assertIn(f"{owners[name]}「{name}」", STATE)
 
     def test_permission_404_is_an_answer(self):  # the permission check's 404 is the one 404 that is not a refusal
-        refused = sections(as_task(PR), "##")["断られたとき"]
+        refused = sections(PR, "##")["断られたとき"]
         assert_words(self, refused, ("403・404", "例外", "`collaborators/<login>/permission`", "404", "権限が無い", "403 は SKILL.md の「環境の問題」"))
 
     def test_outside_strings_stay_out_of_the_shell(self):  # a title or a branch name from outside is never shell text
@@ -2646,8 +2301,7 @@ class ReviewAndMergeTest(unittest.TestCase):
     def test_commit_trailer(self):  # AC-22: every commit of this skill carries the trailer
         commit = sections(step("新しいチケット"), "###")["3-4. コミット・push・PR 作成"].split("\n- ")[1]
         assert_words(self, commit, ("`Auto-Task: <キー>`", "トレーラー", "Step 2 の 6・7 の修正のコミットも同じ"))
-        self.assertIn("`<トレーラーのキー>: <キー>`", sections(GIT, "##")["レビューとコミットに入れるファイル"])
-        self.assertEqual(skill_rows(GIT)["<トレーラーのキー>"][0], "`Auto-Task`", "auto:task's key, as before")
+        self.assertIn("`Auto-Task: <キー>`", sections(GIT, "##")["レビューとコミットに入れるファイル"])
 
     def test_author_check_and_record_first(self):  # AC-24
         part = sections(step("新しいチケット"), "###")["3-4. コミット・push・PR 作成"]
@@ -2696,13 +2350,13 @@ class ReviewAndMergeTest(unittest.TestCase):
                                   # the worktree's mark must equal the mark of what review:loop reviewed (git.md's label below)
                                   "git.md の「レビューした中身の印」を取り", "印が違えば「直しても収まらない」で止める"))
         assert_words(self, review, ("`changed_files` のうち新しく追跡に入れるファイル", "git.md の「レビューの前」のとおり追跡の印を付けて", "レビューの差分に入れる"))
-        assert_words(self, labeled(sections(as_task(GIT), "##")["レビューとコミットに入れるファイル"], "レビューの前"),
+        assert_words(self, labeled(sections(GIT, "##")["レビューとコミットに入れるファイル"], "レビューの前"),
                      ("実装係が返した `changed_files`", "git が出す未追跡のファイル", "「秘密らしい名前」で確かめ", "3つ目で印を付ける"))
         # a file left out as secret-like is not dropped in silence: the stop names it, and a person decides, but for the files a
         # followed writer named in the resume policy (ユーザーの回答), which are marked and reviewed and call review:loop again
         assert_words(self, done, ("名前を挙げたファイル（git.md の「秘密らしい名前」）だけなら", "印を付けて呼び直し",
                                   "ほかがあれば「人の判断が要る」で止め、止めたコメントにそのファイル名を書く"))
-        secret = labeled(sections(as_task(GIT), "##")["レビューとコミットに入れるファイル"], "秘密らしい名前")
+        secret = labeled(sections(GIT, "##")["レビューとコミットに入れるファイル"], "秘密らしい名前")
         assert_words(self, secret, ("入れるかは人が決める", "例外は名前を挙げたファイル", "再開の方針（SKILL.md の「再開」）で従う書き手が名前を挙げて追跡に入れると書いたファイル",
                                     "作業場所のルートからのパスが挙げた名前と完全に一致するもの", "これは止めずに、まとめ役が印を付けて `review:loop` にレビューさせる",
                                     "名前を挙げたファイルだけなら", "`review:loop` を呼び直す", "SKILL.md の「直しても収まらない」の回数に数える"))
@@ -2724,7 +2378,7 @@ class ReviewAndMergeTest(unittest.TestCase):
         assert_words(self, review, ("`git -C '<作業場所>' merge-base 'origin/<ベース>' HEAD`", "新しいチケットは既定のブランチ",
                                     "PR は github-pr.md の「PR の状態を見る」の `base`"))
         self.assertIn("base: .base.ref", code_blocks(sections(PR, "##")["PR の状態を見る"])[0])
-        files = sections(as_task(GIT), "##")["レビューとコミットに入れるファイル"]
+        files = sections(GIT, "##")["レビューとコミットに入れるファイル"]
         block = code_blocks(files)[0]
         assert_words(self, block, ("ls-files --others --exclude-standard", "add -N", "add -u", "hash-object --stdin", "commit -F"))
         self.assertNotRegex(block, r"\sadd\s+-A\b", "`add -A` stages the untracked files too")

@@ -1,6 +1,6 @@
 # GitHub Issues（無人の道。gh api の REST）
 
-`unattended.md` から指す、無人で呼ばれたときの GitHub の操作。無人で許す操作（呼び出し元ごとに `unattended.md` の「行うこと」の表のもの。探す・見る・コメント・ラベル・状態を進める・子を作る・依存を付ける）だけを、
+`unattended.md` から指す、無人で呼ばれたときの GitHub の操作。無人で許す操作（呼び出し元ごとに `unattended.md` の「行うこと」の表のもの。探す・見る・コメント・ラベル・状態を進める）だけを、
 リポジトリのパス（`repos/<owner>/<repo>/…`）の REST で書く。無人で呼ぶスキルは claude.ai の定期実行でも動き、そこでは GraphQL と `gh issue` が断られる（403）ため。対話で呼ばれたときは `github.md` を使い、ここは使わない。
 `search/` と `user` は使わない（クラウドの GitHub の中継が通すと確かめていないため）。できない操作・断られた操作の扱いは `issue` の SKILL.md と `unattended.md` に従う。
 
@@ -29,13 +29,10 @@ gh api --hostname '<host>' -X GET 'repos/<owner>/<repo>/issues' -f state='<open 
 gh api --hostname '<host>' 'repos/<owner>/<repo>/issues/<N>' --jq '{id, number, title, body, author: .user.login, author_type: .user.type, author_app: .performed_via_github_app.slug, state, state_reason, labels: [.labels[].name], type: .type.name, assignees: [.assignees[].login], updated_at, html_url}'
 gh api --hostname '<host>' -X GET 'repos/<owner>/<repo>/issues/<N>/comments' --paginate -F per_page=100 --jq '.[] | {id, user: .user.login, user_type: .user.type, app: .performed_via_github_app.slug, created_at, updated_at, body, html_url}'
 gh api --hostname '<host>' -X GET 'repos/<owner>/<repo>/issues/<N>/events' --paginate -F per_page=100 --jq '.[] | select(.event == "labeled" or .event == "unlabeled" or .event == "renamed") | {event, label: .label.name, actor: .actor.login, actor_type: .actor.type, actor_app: .performed_via_github_app.slug, created_at}'
-gh api --hostname '<host>' -X GET 'repos/<owner>/<repo>/issues/<N>/dependencies/blocked_by' --paginate -F per_page=100 --jq '.[] | {id, number, title, state, state_reason, labels: [.labels[].name], html_url}'
-gh api --hostname '<host>' -X GET 'repos/<owner>/<repo>/issues/<N>/sub_issues' --paginate -F per_page=100 --jq '.[] | {id, number, title, state, state_reason, labels: [.labels[].name], html_url}'
 ```
 1行目の `type` は Issue の種類の名前で、種類が付いていなければ `null` になる（呼び出し元が、課題タイプの名前で種類を見分けるため）。
 書き手は本文が `author`、コメントが `user` で、書き換えた人は REST では取れない（書き換えられるのは作者と、その Issue のリポジトリに書き込める人）。GitHub App が利用者の代わりに書いた・操作したものは、`author_app`・`app`・`actor_app` にその app の slug が入る（それ以外は `null`）。
 コメントの `updated_at` は最後に編集した時刻（本文の編集の時刻は取れない。1行目の `updated_at` はラベルやコメントでも進む）。3行目のラベルを付けた・外した記録とタイトルを変えた記録（`renamed`）は、頼みにそれがあるときだけ取る（呼び出し元が、ラベルを外した書き手とタイトルの書き手で分けるため）。
-4行目の blocked by の一覧（先に終わるべき Issue）と5行目の子の一覧も、頼みにそれがあるときだけ取る（呼び出し元が、未完了の依存と、子を二重に作らないことを確かめるため）。どちらも別のリポジトリの Issue を含みうる（`html_url` で分かる）。
 
 ## コメント
 
@@ -49,7 +46,7 @@ gh api --hostname '<host>' -X POST 'repos/<owner>/<repo>/issues/<N>/comments' -F
 gh api --hostname '<host>' -X POST 'repos/<owner>/<repo>/issues/<N>/labels' -f 'labels[]=<ラベル>'
 gh api --hostname '<host>' -X DELETE 'repos/<owner>/<repo>/issues/<N>/labels/<URL エンコードしたラベル>'
 ```
-呼び出し元ごとに無人で許す付け外しだけに使う（`auto:task` は `auto-stopped` を付けることと、「状態を進める」の中の状態のラベルの付け替え、`auto:team` は `auto-team` で始まるラベルの付け外し。`unattended.md` の「行うこと」の表）。
+呼び出し元ごとに無人で許す付け外しだけに使う（`auto:task` は `auto-stopped` を付けることと、「状態を進める」の中の状態のラベルの付け替え、`auto:team` は `auto-team-running` の付け外し。`unattended.md` の「行うこと」の表）。
 `PATCH` の `labels` は全体の置き換えになるので使わない。外すラベルは、先に「見る」で付いていることを確かめる（付いていないラベルを外すと 404 が返りうる）。
 
 ## 状態を進める
@@ -60,21 +57,3 @@ gh api --hostname '<host>' -X PATCH 'repos/<owner>/<repo>/issues/<N>' -f state=c
 gh api --hostname '<host>' -X PATCH 'repos/<owner>/<repo>/issues/<N>' -f state=open
 ```
 Projects のフィールドで表すときは、`github.md` の「状態を進める」のとおり行う。断られたら（claude.ai の定期実行では 403）、ほかの操作で代えずに、断られた操作として理由を返す（呼び出し元は、状態の移しを断られたときと同じに扱う）。
-
-## 子を作る
-
-Issue を作り（1行目）、親のサブ issue に加える（2行目）。親の既にある子は、先に「見る」の子の一覧で取り、同じ子を二重に作らない。
-```bash
-gh api --hostname '<host>' -X POST 'repos/<owner>/<repo>/issues' -f title='<タイトル>' -F body=@'<file>' -f 'labels[]=<ラベル>' --jq '{id, number, html_url}'
-gh api --hostname '<host>' -X POST 'repos/<owner>/<repo>/issues/<親の N>/sub_issues' -F sub_issue_id=<作った Issue の id> --jq empty
-```
-ラベルは値の数だけ `-f 'labels[]=<ラベル>'` を並べ、無ければ付けない。2行目の `sub_issue_id` は1行目が返した `id` で、`number` ではない。2行目が返す Issue が親か子かは文書に無いので、出さない（`--jq empty`）。
-2行目が断られたら、作った Issue は消さずに（削除しない）、その番号と URL を、親に加えられなかったこととして返す。加えた後は「見る」で、子の一覧に入ったことと、ラベルが付いたこと（書き込みの権限が無いと黙って落とされる）を確かめる。
-
-## 依存を付ける
-
-後の Issue に、先の Issue を blocked by として付ける。`issue_id` は先の Issue の「見る」（1行目）の `id` で、`number` ではない。
-```bash
-gh api --hostname '<host>' -X POST 'repos/<owner>/<repo>/issues/<後の N>/dependencies/blocked_by' -F issue_id=<先の Issue の id> --jq empty
-```
-既に付いているかは、先に「見る」の blocked by の一覧で確かめ、付いていれば付け直さない。返る Issue がどちらかは文書に無いので出さず、付けた後にその一覧で付いたことを確かめる。

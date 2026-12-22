@@ -1,6 +1,6 @@
 {
   "name": "dev",
-  "version": "0.8.0",
+  "version": "0.8.1",
   "description": "Pin down a spec with you, then build it with a review-and-fix loop",
   "author": { "name": "ShotaIuchi" },
   "skills": "./skills/"

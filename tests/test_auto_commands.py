@@ -60,8 +60,6 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # also when run as tests.test_auto_commands
 from git_env import isolated_git_env  # noqa: E402
 from permission_forms import PERL_RUN  # noqa: E402  how the coordinator runs a command in a place without a `cd`
-# a shared reference as auto:task reads it: the auto:task cells of its table in its placeholders (docs/specs/2026-12-11-auto-team.md)
-from test_auto_consistency import read_as_task  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 TASK = ROOT / "plugins" / "auto" / "skills" / "task"
@@ -133,25 +131,21 @@ HISTORY_MERGE_TREE = ('git-history.md', "unset <外す名前の並び> && git -C
 HISTORY_TREE = ('git-history.md', "unset <外す名前の並び> && git -C '<起動したディレクトリ>' rev-parse '<コミット>^{tree}'")
 # git.md
 GIT_KEY = ('git.md', "printf '%s' '<キー>' | LC_ALL=C tr 'A-Z' 'a-z' | LC_ALL=C sed -E 's/[^a-z0-9]+/-/g; s/^-//; s/-$//'")
-GIT_FORM = ('git.md', "printf '%s' '<ブランチ名>' | env -u GREP_OPTIONS LC_ALL=C grep -Ezqx '<ブランチの接頭辞>[a-z0-9]+(-[a-z0-9]+)*--[a-z0-9]+(-[a-z0-9]+)*'")
-GIT_MKTEMP = ('git.md', "mktemp -d '<作業場所の置き場所>/<作業場所の印>XXXXXX'")
+GIT_FORM = ('git.md', "printf '%s' '<ブランチ名>' | env -u GREP_OPTIONS LC_ALL=C grep -Ezqx 'claude/[a-z0-9]+(-[a-z0-9]+)*--[a-z0-9]+(-[a-z0-9]+)*'")
+GIT_MKTEMP = ('git.md', "mktemp -d '<作業場所の置き場所>/auto-task.XXXXXX'")
 GIT_WORKTREE_ADD = ('git.md', "unset <外す名前の並び> && git -C '<起動したディレクトリ>' worktree add --detach '<作業場所>' 'origin/<既定のブランチ | PR のブランチ | PR の無いブランチ>'")
 GIT_TOPLEVEL = ('git.md', "git -C '<作業場所>' rev-parse --show-toplevel")
 GIT_INSTALL = ('git.md', f"unset <外す名前の並び> && {PERL_RUN} -- '<作業場所>' <依存を入れるコマンド>")
 # 「Webhook の環境変数を渡さない」: the forms for the repository's code, an agent's (a `cd`) and the coordinator's (the perl, no `cd`)
 GIT_CODE_FORM = ('git.md', "cd '<作業場所>' && unset <外す名前の並び> && <コマンド>")
 GIT_CODE_PERL = ('git.md', f"unset <外す名前の並び> && {PERL_RUN} -- '<作業場所>' <コマンド>")
-GIT_PUSH = ('git.md', "unset <外す名前の並び> && git -C '<作業場所>' push origin 'HEAD:refs/heads/<<新しいブランチ> | PR のブランチ | PR の無いブランチ>'")
+GIT_PUSH = ('git.md', "unset <外す名前の並び> && git -C '<作業場所>' push origin 'HEAD:refs/heads/<claude/<キー>--<短い名前> | PR のブランチ | PR の無いブランチ>'")
 GIT_WORKTREE_REMOVE = ('git.md', "unset <外す名前の並び> && git -C '<起動したディレクトリ>' worktree remove --force '<作業場所>'")
-# The values that change by skill, from the tables at the top of git.md, github-pr.md and prepare.md (docs/specs/2026-12-11-auto-team.md,
-# AC-6; test_auto_skill.py reads the tables): auto:task's as before, and auto:team's in the same commands.
-PUSH_TARGET = "<新しいブランチ> | PR のブランチ | PR の無いブランチ"
-SKILL_VALUES = {"task": {"ブランチの接頭辞": "claude/", "作業場所の印": "auto-task.", "本文の印": "<!-- auto:task ", "トレーラーのキー": "Auto-Task",
-                         "取ってくるときの引数": ""},
-                "team": {"ブランチの接頭辞": "auto-team/", "作業場所の印": "auto-team.", "本文の印": "<!-- auto:team ", "トレーラーのキー": "Auto-Team",
-                         "取ってくるときの引数": "--prune"}}
+# auto:task's names
+PUSH_TARGET = "claude/<キー>--<短い名前> | PR のブランチ | PR の無いブランチ"
+SKILL_VALUES = {"task": {"ブランチの接頭辞": "claude/", "作業場所の印": "auto-task.", "本文の印": "<!-- auto:task ", "トレーラーのキー": "Auto-Task"}}
 # git.md 「レビューとコミットに入れるファイル」: the line the commit message ends with
-TRAILER = "<トレーラーのキー>: <キー>"
+TRAILER = "Auto-Task: <キー>"
 GIT_MARK_GIVEN = ('git.md', "unset <外す名前の並び> && git --literal-pathspecs -C '<作業場所>' -c core.quotePath=false ls-files --others --exclude-standard -z -- '<パス>' '<パス>' | git -C '<作業場所>' hash-object --stdin")
 GIT_MARK_EXACT = ('git.md', "unset <外す名前の並び> && git -C '<作業場所>' -c core.quotePath=false ls-files --others --exclude-standard -z -- ':(literal)<パス>' ':(exclude,literal)<パス>/' ':(literal)<パス>' ':(exclude,literal)<パス>/' | git -C '<作業場所>' hash-object --stdin")
 GIT_MARK_NEW = ('git.md', "unset <外す名前の並び> && git -C '<作業場所>' -c core.quotePath=false ls-files --others --exclude-standard -z -- ':(literal)<パス>' ':(exclude,literal)<パス>/' ':(literal)<パス>' ':(exclude,literal)<パス>/' | git --literal-pathspecs -C '<作業場所>' add -N --pathspec-from-file=- --pathspec-file-nul")
@@ -173,7 +167,6 @@ PR_READ = ('github-pr.md', "gh api 'repos/<owner>/<repo>/pulls/<N>' --jq '{numbe
 PR_CREATE = ('github-pr.md', "gh api -X POST 'repos/<owner>/<repo>/pulls' -F title=@'<タイトルのファイル>' -f head='claude/<キー>--<短い名前>' -f base='<既定のブランチ>' -F body=@'<本文のファイル>' -F draft=false --jq '{number, html_url, author: .user.login}'")
 # 「一時ファイル」: `<一時ファイルを作る>`, a cell of each skill's in the table, under the place of the worktrees
 PR_TEMP_TASK = ('github-pr.md', "mktemp '<作業場所の置き場所>/auto-task-file.XXXXXX'")
-PR_TEMP_TEAM = ('github-pr.md', "mktemp '<作業場所の置き場所>/auto-team-file.XXXXXX'")
 PR_BODY_GET = ('github-pr.md', "gh api 'repos/<owner>/<repo>/pulls/<N>' | env HOME=/dev/null jq -j '.body // \"\"' >| '<本文のファイル>'")
 PR_BODY_PATCH = ('github-pr.md', "gh api -X PATCH 'repos/<owner>/<repo>/pulls/<N>' -F body=@'<本文のファイル>'")
 PR_STATE = ('github-pr.md', "gh api 'repos/<owner>/<repo>/pulls/<N>' --jq '{state, merged, merged_at, closed_at, mergeable, mergeable_state, head_sha: .head.sha, head: .head.ref, base: .base.ref, requested_reviewers: [.requested_reviewers[].login], requested_teams: [.requested_teams[].slug]}'")
@@ -194,8 +187,8 @@ PR_MERGE = ('github-pr.md', "gh api -X PUT 'repos/<owner>/<repo>/pulls/<N>/merge
 PR_ME = ('github-pr.md', 'gh api user --jq .login')
 # prepare.md
 PREPARE_IS_SHALLOW = ('prepare.md', "git -C '<起動したディレクトリ>' rev-parse --is-shallow-repository")
-PREPARE_FETCH = ('prepare.md', "unset <外す名前の並び> && git -C '<起動したディレクトリ>' fetch <取ってくるときの引数> origin '+refs/heads/*:refs/remotes/origin/*'")
-PREPARE_UNSHALLOW = ('prepare.md', "unset <外す名前の並び> && git -C '<起動したディレクトリ>' fetch --unshallow <取ってくるときの引数> origin '+refs/heads/*:refs/remotes/origin/*'")
+PREPARE_FETCH = ('prepare.md', "unset <外す名前の並び> && git -C '<起動したディレクトリ>' fetch origin '+refs/heads/*:refs/remotes/origin/*'")
+PREPARE_UNSHALLOW = ('prepare.md', "unset <外す名前の並び> && git -C '<起動したディレクトリ>' fetch --unshallow origin '+refs/heads/*:refs/remotes/origin/*'")
 PREPARE_TOPLEVEL = ('prepare.md', "git -C '<起動したディレクトリ>' rev-parse --show-toplevel")
 PREPARE_FINGERPRINT = ('prepare.md', "unset <外す名前の並び> && git -C '<起動したディレクトリ>' rev-parse HEAD && git -C '<起動したディレクトリ>' --no-optional-locks status --porcelain=v1 -z | git -C '<起動したディレクトリ>' hash-object --stdin && git -C '<起動したディレクトリ>' diff --no-ext-diff --no-textconv --no-color --binary HEAD | git -C '<起動したディレクトリ>' hash-object --stdin && git -C '<起動したディレクトリ>' -c core.quotePath=false ls-files --others --exclude-standard -z -- ':/' | xargs -0 git -C '<起動したディレクトリ>' hash-object -- | git -C '<起動したディレクトリ>' hash-object --stdin")
 PREPARE_WORKTREES = ('prepare.md', "unset <外す名前の並び> && git -C '<起動したディレクトリ>' worktree list --porcelain")
@@ -218,12 +211,6 @@ REST_CLOSE = ('github-rest.md', "gh api --hostname '<host>' -X PATCH 'repos/<own
 REST_REOPEN = ('github-rest.md', "gh api --hostname '<host>' -X PATCH 'repos/<owner>/<repo>/issues/<N>' -f state=open")
 REST_CONNECTION = ('github-rest.md', "gh api --hostname '<host>' 'repos/<owner>/<repo>' --jq .full_name")
 REST_ENCODE = ('github-rest.md', "printf '%s' '<ラベル>' | env HOME=/dev/null jq -Rrs '" + URI_PROGRAM + "'")
-# github-rest.md (tracker), what auto:team adds: the two reads of 「見る」, a child, a dependency
-REST_BLOCKED_BY = ('github-rest.md', "gh api --hostname '<host>' -X GET 'repos/<owner>/<repo>/issues/<N>/dependencies/blocked_by' --paginate -F per_page=100 --jq '.[] | {id, number, title, state, state_reason, labels: [.labels[].name], html_url}'")
-REST_SUB_ISSUES = ('github-rest.md', "gh api --hostname '<host>' -X GET 'repos/<owner>/<repo>/issues/<N>/sub_issues' --paginate -F per_page=100 --jq '.[] | {id, number, title, state, state_reason, labels: [.labels[].name], html_url}'")
-REST_CHILD_CREATE = ('github-rest.md', "gh api --hostname '<host>' -X POST 'repos/<owner>/<repo>/issues' -f title='<タイトル>' -F body=@'<file>' -f 'labels[]=<ラベル>' --jq '{id, number, html_url}'")
-REST_CHILD_ADD = ('github-rest.md', "gh api --hostname '<host>' -X POST 'repos/<owner>/<repo>/issues/<親の N>/sub_issues' -F sub_issue_id=<作った Issue の id> --jq empty")
-REST_BLOCKED_BY_ADD = ('github-rest.md', "gh api --hostname '<host>' -X POST 'repos/<owner>/<repo>/issues/<後の N>/dependencies/blocked_by' -F issue_id=<先の Issue の id> --jq empty")
 # settings.md: the call of the script that reads the settings (the rules run in the script, not in the document)
 SETTINGS_CALL = ('settings.md', "bash -p '<このスキルのディレクトリ>/scripts/settings.sh' -- '<引数の名前>' '<引数の値>'")
 SETTINGS_SCRIPT = TASK / "scripts" / "settings.sh"
@@ -667,7 +654,6 @@ class GitHubPrTest(DocCase):
 
     @runs(PR_REPO, PR_ME, PREPARE_ME)
     def test_repository_and_me(self):  # 「リポジトリ」: `allow_*` is null when the repository can't be written to
-        # `visibility`: auto:team goes on with a security fix only in a private or internal repository (docs/specs/2026-12-11-auto-team.md)
         repo = {"full_name": f"{OWNER}/{REPO_NAME}", "default_branch": "main", "visibility": "internal", "allow_squash_merge": True,
                 "allow_merge_commit": False, "allow_rebase_merge": True, "private": True, "id": 1}
         self.gh.serve({f"GET {REPO}": {"json": repo}, "GET user": {"json": {"login": ME, "type": "User"}}})
@@ -684,7 +670,8 @@ class GitHubPrTest(DocCase):
 
     @runs(PR_FIND_OPEN)
     def test_open_prs_of_this_skill(self):  # 「PR を探す」 1 (auto:task's alone): mine, its branch and its mark in the body; over every page
-        values, theirs = SKILL_VALUES["task"], SKILL_VALUES["team"]
+        values = SKILL_VALUES["task"]
+        theirs = {"ブランチの接頭辞": "auto-team/", "本文の印": "<!-- auto:team "}  # another skill's
         prefix, mark = values["ブランチの接頭辞"], values["本文の印"]
         body = f"text\n\n{mark}PROJ-1 -->"
 
@@ -1169,74 +1156,6 @@ class TrackerRestTest(DocCase):
                                               ("PATCH", f"{REPO}/issues/5", {"state": "open"})])
         self.assert_host()
 
-    @staticmethod
-    def issue(number: int, state: str = "open", labels: tuple[str, ...] = ("auto-team",), repo: str = f"{OWNER}/{REPO_NAME}") -> dict:
-        """An Issue as the REST API returns it, with more than the commands keep (the id is not the number)."""
-        return {"id": 900000 + number, "node_id": f"I_{number}", "number": number, "title": f"t{number}", "body": "b", "state": state,
-                "state_reason": "completed" if state == "closed" else None, "labels": [{"name": name, "color": "fff"} for name in labels],
-                "assignees": [], "user": {"login": "alice", "type": "User"}, "html_url": f"https://{HOST}/{repo}/issues/{number}"}
-
-    @runs(REST_BLOCKED_BY, REST_SUB_ISSUES)
-    def test_lists(self):  # 「見る」 4 and 5: blocked by and the children, every page, an issue of another repository too
-        pages = [[self.issue(1, "closed", ("done",)), self.issue(2)], [self.issue(3, labels=(), repo=f"{OWNER}/other")]]
-        self.gh.serve({f"GET {REPO}/issues/7/dependencies/blocked_by": {"pages": pages}, f"GET {REPO}/issues/8/sub_issues": {"pages": pages}})
-        want = [{"id": 900001, "number": 1, "title": "t1", "state": "closed", "state_reason": "completed", "labels": ["done"], "html_url": f"{URL}/issues/1"},
-                {"id": 900002, "number": 2, "title": "t2", "state": "open", "state_reason": None, "labels": ["auto-team"], "html_url": f"{URL}/issues/2"},
-                {"id": 900003, "number": 3, "title": "t3", "state": "open", "state_reason": None, "labels": [],
-                 "html_url": f"https://{HOST}/{OWNER}/other/issues/3"}]
-        self.assertEqual(rows(self.sh(REST_BLOCKED_BY, {**BASE, "N": "7"}).stdout), want)
-        self.assertEqual(rows(self.sh(REST_SUB_ISSUES, {**BASE, "N": "8"}).stdout), want)
-        self.assertEqual(self.gh.requests(), [("GET", f"{REPO}/issues/7/dependencies/blocked_by", {"per_page": 100}),
-                                              ("GET", f"{REPO}/issues/8/sub_issues", {"per_page": 100})])
-        self.assertEqual([(call["explicit_method"], call["paginate"]) for call in self.gh.calls()], [("GET", True)] * 2)
-        self.assert_host()
-
-    @runs(REST_CHILD_CREATE, REST_CHILD_ADD, REST_SUB_ISSUES)
-    def test_child(self):  # 「子を作る」: the issue, then a sub-issue of the parent by the new issue's id; the children list after
-        body = "親: #12\n\n## 受け入れ条件\n- it's done\n"
-        path = os.path.join(self.tmp, "child.md")
-        Path(path).write_text(body, encoding="utf-8")
-        title = "子: it's (2/3)"
-        made = {**self.issue(13), "title": title, "labels": [{"name": "auto-team"}, {"name": "auto-team-plan"}]}
-        self.gh.serve({f"POST {REPO}/issues": {"status": 201, "json": made},
-                       f"POST {REPO}/issues/12/sub_issues": {"status": 201, "json": self.issue(12)},
-                       f"GET {REPO}/issues/12/sub_issues": {"pages": [[made]]}})
-        labels = {"-f 'labels[]=<ラベル>'": "-f 'labels[]=auto-team' -f 'labels[]=auto-team-plan'"}  # as many as there are labels
-        created = json.loads(self.sh(REST_CHILD_CREATE, {**BASE, "タイトル": sq(title), "file": sq(path)}, spans=labels).stdout)
-        self.assertEqual(created, {"id": 900013, "number": 13, "html_url": f"{URL}/issues/13"})
-        added = self.sh(REST_CHILD_ADD, {**BASE, "親の N": "12", "作った Issue の id": str(created["id"])})
-        self.assertEqual(added.stdout, "", "which issue comes back is not documented: nothing is printed")
-        children = rows(self.sh(REST_SUB_ISSUES, {**BASE, "N": "12"}).stdout)
-        self.assertEqual([(child["number"], child["labels"]) for child in children], [(13, ["auto-team", "auto-team-plan"])])
-        self.assertEqual(self.gh.requests(), [
-            ("POST", f"{REPO}/issues", {"title": title, "body": body, "labels": ["auto-team", "auto-team-plan"]}),
-            ("POST", f"{REPO}/issues/12/sub_issues", {"sub_issue_id": 900013}),  # the id, as a JSON number (-F), not the number 13
-            ("GET", f"{REPO}/issues/12/sub_issues", {"per_page": 100})])
-        self.assert_host()
-        # no label: the `labels[]` field is left out
-        self.gh.serve({f"POST {REPO}/issues": {"status": 201, "json": {**made, "labels": []}}})
-        self.sh(REST_CHILD_CREATE, {**BASE, "タイトル": sq(title), "file": sq(path)}, spans={" -f 'labels[]=<ラベル>'": ""})
-        self.assertEqual(self.gh.requests(), [("POST", f"{REPO}/issues", {"title": title, "body": body})])
-        # the second call refused: it fails, and nothing deletes the issue made (the prose returns its number and URL instead)
-        self.gh.serve({f"POST {REPO}/issues/12/sub_issues": {"status": 422, "json": {"message": "Validation Failed"}}})
-        refused = self.sh(REST_CHILD_ADD, {**BASE, "親の N": "12", "作った Issue の id": "900013"}, ok=False)
-        self.assertIn("HTTP 422", refused.stderr)
-        self.assertEqual([request[0] for request in self.gh.requests()], ["POST"])
-
-    @runs(REST_BLOCKED_BY_ADD, REST_BLOCKED_BY)
-    def test_dependency(self):  # 「依存を付ける」: blocked by the earlier issue's id, checked in the list after
-        earlier = self.issue(12)
-        self.gh.serve({f"POST {REPO}/issues/13/dependencies/blocked_by": {"status": 201, "json": self.issue(13)},
-                       f"GET {REPO}/issues/13/dependencies/blocked_by": {"pages": [[earlier]]}})
-        self.assertEqual(self.sh(REST_BLOCKED_BY_ADD, {**BASE, "後の N": "13", "先の Issue の id": str(earlier["id"])}).stdout, "")
-        self.assertEqual([row["id"] for row in rows(self.sh(REST_BLOCKED_BY, {**BASE, "N": "13"}).stdout)], [earlier["id"]])
-        self.assertEqual(self.gh.requests(), [("POST", f"{REPO}/issues/13/dependencies/blocked_by", {"issue_id": 900012}),
-                                              ("GET", f"{REPO}/issues/13/dependencies/blocked_by", {"per_page": 100})])
-        self.assert_host()
-        self.gh.serve({f"POST {REPO}/issues/13/dependencies/blocked_by": {"status": 422, "json": {"message": "Validation Failed"}}})
-        self.assertIn("HTTP 422", self.sh(REST_BLOCKED_BY_ADD, {**BASE, "後の N": "13", "先の Issue の id": "900012"}, ok=False).stderr)
-
-
 def posix_cksum(data: bytes) -> str:
     """What POSIX `cksum` prints for `data` on its standard input (CRC-32 with the length after the bytes, and the length):
     the fingerprint settings.md's 「出力」 gives an existing file, worked out here without the tool the script runs."""
@@ -1270,10 +1189,6 @@ def allowed(env: dict[str, str]) -> dict[str, str]:
 VARIABLES = {row.split("`")[1].split()[0][2:]: row.split("`")[3]
              for row in (TASK / "SKILL.md").read_text(encoding="utf-8").splitlines() if row.startswith("| `--")}
 TASK_ITEMS = list(VARIABLES)
-# auto:team's, from its SKILL.md's table the same way (docs/specs/2026-12-11-auto-team.md, AC-7: `settings.sh --skill team`)
-TEAM_VARIABLES = {row.split("`")[1].split()[0][2:]: row.split("`")[3]
-                  for row in (TASK.parent / "team" / "SKILL.md").read_text(encoding="utf-8").splitlines() if row.startswith("| `--")}
-TEAM_ITEMS = list(TEAM_VARIABLES)
 GROUP = ["notify", "slack-workspace", "slack-webhook-env"]  # settings.md 「通知の組」, in the order of the items
 CALL_TAIL = " -- '<引数の名前>' '<引数の値>'"  # what the call has after the script's path: replaced by what a test gives
 # what the script says, as a test expects it (a path under HOME is shown with `~`)
@@ -1297,16 +1212,14 @@ HOOK = "https://hooks.slack.com/services/T0AUTO/B0AUTO/n0tInTheOutput"  # an Inc
 # takes out only the first would show
 UNSET_NAMES = ("SLACK_WEBHOOK_TEAM", "SLACK_WEBHOOK_PC")
 UNSET = {"外す名前の並び": " ".join(UNSET_NAMES)}
-# settings.md 「値の形」: the names slack-webhook-env cannot hold, besides those that begin with BASH, ZSH, GIT_, AUTO_TASK_ and AUTO_TEAM_
+# settings.md 「値の形」: the names slack-webhook-env cannot hold, besides those that begin with BASH, ZSH, GIT_, AUTO_TASK_
 # (test_auto_skill checks that settings.md lists the same ones)
 RESERVED_NAMES = ("PATH", "HOME", "IFS", "PWD", "OLDPWD", "PPID", "UID", "EUID", "GID", "EGID", "SHELLOPTS", "SSH_AUTH_SOCK",
                   "ARGC", "HISTCMD", "LINENO", "TTYIDLE", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "XDG_CONFIG_HOME", "GNUPGHOME",
                   "GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN")
-# names of either skill's setting variables (auto:task's AUTO_TASK_ and auto:team's AUTO_TEAM_, and names that only begin so):
-# neither skill takes one for slack-webhook-env, so that one PC can run both and neither reads the other's Webhook variable
-# as a setting of its own
-SETTING_NAMES = ("AUTO_TASK_NOTIFY", "AUTO_TASK_HOOK", "AUTO_TEAM_RUN", "AUTO_TEAM_NOTIFY", "AUTO_TEAM_HOOK")
-NOT_A_HOOK = "（外すと動かなくなる・振る舞いが変わる名前、外せない名前と AUTO_TASK_…・AUTO_TEAM_… は使えない）"  # the hint of either skill
+# names of the setting variables
+SETTING_NAMES = ("AUTO_TASK_NOTIFY", "AUTO_TASK_HOOK")
+NOT_A_HOOK = "（外すと動かなくなる・振る舞いが変わる名前、外せない名前と AUTO_TASK_… は使えない）"
 # 決めた方針「古い `--notify` の値」: 0.1.0's `me` and `<チャンネル>` are no value now; the error shows the new form, not the value
 OLD_NOTIFY = "（0.1.0 の `me`・`<チャンネル>` は `slack:me`・`slack:<チャンネル>` と書く）"
 OLD_NOTIFY_VALUES = ("me", "#dev", "email", "dev-team", "開発", "C0123ABCD")  # each one a right value with `slack:` before it
@@ -2160,18 +2073,15 @@ class SettingsTest(SettingsRun):
         body = re.search(r'(?ms)^def reserved: "\(\?:(.*?)\)";$', script)
         self.assertIsNotNone(body)
         in_script = set(re.sub(r'"\s*\+\s*"', "", body.group(1)).split("|"))
-        rule = read_as_task((TASK / "references" / "settings.md").read_text(encoding="utf-8"))
-        listed = re.search(r"(?s)外すと動かなくなる・振る舞いが変わる名前、外せない名前（(.*?)）と\n\s*`AUTO_TASK_…`・`AUTO_TEAM_…`、`gh` が読む (.*?) は、", rule)
+        rule = (TASK / "references" / "settings.md").read_text(encoding="utf-8")
+        listed = re.search(r"(?s)外すと動かなくなる・振る舞いが変わる名前、外せない名前（(.*?)）と\n\s*`AUTO_TASK_…`、`gh` が読む (.*?) は、", rule)
         self.assertIsNotNone(listed)
         in_rule = set(re.findall(r"`([A-Z_]+)`", listed.group(1) + listed.group(2)))
         self.assertEqual(in_script, set(RESERVED_NAMES))
         self.assertEqual(in_rule, set(RESERVED_NAMES))
-        # the prefixes are refused by the shape itself, in both: every skill's variables' prefix, not only the running one's
-        # (settings.md's `<環境変数の接頭辞>` and `<もう一方の接頭辞>`, from the table at its top; the script's, from its table of
-        # skills), so that auto:task and auto:team on one PC never read the other's Webhook variable as a setting of their own
-        self.assertIn(r'"(?!\(reserved)\\z|BASH|ZSH|GIT_|\(prefixes | join("|")))', script)
-        self.assertEqual(re.findall(r"(?m)^(?:task|team) \S+ \S+ (\S+) # ", script), ["AUTO_TASK_", "AUTO_TEAM_"])
-        for prefix in ("`BASH…`", "`ZSH…`", "`GIT_…`", "`AUTO_TASK_…`", "`AUTO_TEAM_…`"):
+        # the prefixes are refused by the shape itself, in both
+        self.assertIn(r'"(?!\(reserved)\\z|BASH|ZSH|GIT_|AUTO_TASK_)', script)
+        for prefix in ("`BASH…`", "`ZSH…`", "`GIT_…`", "`AUTO_TASK_…`"):
             with self.subTest(prefix=prefix):
                 self.assertIn(prefix, listed.group(0))
 
@@ -2317,377 +2227,6 @@ class SettingsTest(SettingsRun):
         self.assertIn("リポジトリごとの設定ファイル: 2 行目の pick の値の形が合わない", self.errors(bent[0]))
 
 
-# docs/specs/2026-12-11-auto-team.md 「引数」: auto:team's items, in its order
-SPEC_TEAM_ITEMS = ["run", "scope", "notify", "slack-workspace", "slack-webhook-env", "github-account", "dry-run", "max-units", "max-failures",
-                   "daily-units", "max-waiting", "lock-hours", "inbox", "trusted-bots"]
-INBOX_URL = "https://claude.ai/artifact/aB3_x-9"  # a receiving box's page (inbox:setup)
-CLOUD_ONE_UNIT = "run（{}）が cloud なのに、max-units（{}）が 2 以上（クラウドは1回に1つの作業単位だけ進める）"
-RUN_MISSING = "run がどの段にも無い（必須の項目）"  # settings.md 「`auto:team` の項目の形」: run has no default
-RUN = ("--run", "local")  # given beside the items a test is about, since run is required
-
-
-@needs("bash", "git", "find", "cksum", "jq")
-class SettingsTeamTest(SettingsRun):
-    """settings.md's 「スクリプト」 with `--skill team` (docs/specs/2026-12-11-auto-team.md AC-7): ~/.config/ip-auto-team/'s two tiers,
-    the heading `# auto:team の設定`, auto:team's items and the AUTO_TEAM_ variables, with auto:task's order, notice group and checks,
-    and the shapes of auto:team's own items. No `--skill` and `--skill task` say what auto:task's script says (SettingsTest, as before)."""
-
-    TEAM = ("--skill team",)
-
-    def setUp(self):
-        super().setUp()
-        self.task_pc_file = self.pc_file
-        self.base = os.path.join(self.home, ".config", "ip-auto-team")
-        self.pc_file = os.path.join(self.base, "config.md")
-        self.repo_file = os.path.join(self.base, HOST, OWNER, f"{REPO_NAME}.md")
-
-    def team(self, *args: tuple[str, str], options: tuple[str, ...] = (), ok: bool | None = True) -> subprocess.CompletedProcess:
-        return self.resolve(*args, options=self.TEAM + options, ok=ok)
-
-    def team_values(self, result: subprocess.CompletedProcess) -> dict[str, tuple]:
-        return self.values(result, TEAM_ITEMS)
-
-    def test_the_items(self):  # the script's items are the table's, in its order, and the spec's; the variables are AUTO_TEAM_<名前>
-        self.assertEqual(TEAM_ITEMS, SPEC_TEAM_ITEMS)
-        self.assertEqual(list(TEAM_VARIABLES.values()), ["AUTO_TEAM_" + item.upper().replace("-", "_") for item in TEAM_ITEMS])
-
-    @runs(SETTINGS_CALL)
-    def test_its_own_place(self):  # ~/.config/ip-auto-team/ only: auto:task's files and variables are not read
-        self.write(self.task_pc_file, "# auto:task の設定\n- notify: slack:team\n- slack-workspace: Acme\n")
-        self.env.update(AUTO_TASK_NOTIFY="webhook", AUTO_TASK_GITHUB_ACCOUNT="octo")
-        result = self.team(RUN)
-        self.assertEqual(self.output(result)["read"], [])
-        self.assertEqual(self.output(result)["files"], {"pc": {"path": self.pc_file, "state": "new"}, "repo": {"path": self.repo_file, "state": "new"}})
-        found = self.team_values(result)
-        self.assertEqual(found.pop("run"), ("引数", "local"))
-        self.assertEqual(set(found.values()), {("既定", None)}, "nothing else given: the defaults (the skill's table says them)")
-        # a file with auto:task's heading is no auto:team file
-        self.write(self.pc_file, "# auto:task の設定\n- run: local\n")
-        self.assertEqual(self.errors(self.team(ok=False)), ["PC 全体の設定ファイル: 1つ目の空でない行が見出しでない"])
-        # no path from origin, and a repository's file under ip-auto-team: its own place is named
-        os.remove(self.pc_file)
-        self.write(self.repo_file, "# auto:team の設定\n- run: local\n")
-        self.origin(None)
-        self.assertEqual(self.errors(self.team(RUN, ok=False)), [OTHERS.replace("~/.config/ip-auto ", "~/.config/ip-auto-team ")])
-        # and auto:task's script, as before, does not read auto:team's
-        self.origin(f"{URL}.git")
-        os.remove(self.task_pc_file)
-        self.assertEqual(self.output(self.resolve())["read"], [])
-
-    @runs(SETTINGS_CALL)
-    def test_a_file_named_in_other_case(self):  # 「置き場所」 in ip-auto-team: either tier's file named in other case is an error, as auto:task's
-        pc_cased = "PC 全体の設定ファイル: 大文字小文字だけが違う設定ファイルがある（パスは小文字にする）: "
-        config = os.path.dirname(self.base)
-        for parts, tier in ((("IP-Auto-Team", "config.md"), "pc"), (("ip-auto-team", "Config.md"), "pc"),
-                            (("ip-auto-team", HOST, "Octo", f"{REPO_NAME}.md"), "repo"), (("IP-Auto-Team", HOST, OWNER, f"{REPO_NAME}.md"), "repo")):
-            with self.subTest(parts=parts):
-                cased = os.path.join(config, *parts)
-                self.write(cased, "# auto:team の設定\n- notify: slack:dev\n- slack-workspace: Acme\n")
-                try:
-                    for options in ((), (f"--draft {tier} '{sq(cased)}'",)) + ((("--setup-pc",),) if tier == "pc" else ()):
-                        result = self.team(RUN, options=options, ok=False)
-                        self.assertEqual(self.errors(result), [(pc_cased if tier == "pc" else CASED) + self.shown(cased)])
-                        self.assertEqual(self.output(result)["read"], [], "not read, on either kind of file system")
-                        self.assertEqual(self.output(result)["values"], [], "nor the defaults used in its place")
-                        self.assertEqual(self.output(result)["files"][tier], {"path": self.pc_file if tier == "pc" else self.repo_file,
-                                                                             "state": "cased", "found": cased})
-                finally:
-                    shutil.rmtree(os.path.join(config, parts[0]))
-        # names that only begin alike (auto:task's place in other case among them) are not looked into, and the lower-case files are read
-        for parts in (("ip-auto-team-old", "config.md"), ("IP-Auto", "config.md"), ("ip-auto-team", "config.md.bak"),
-                      ("ip-auto-team", HOST, OWNER, f"{REPO_NAME}-2.md"), ("ip-auto-team", HOST, "Octo-2", f"{REPO_NAME}.md"),
-                      ("ip-auto-team", "other.example", OWNER, f"{REPO_NAME}.md")):
-            self.write(os.path.join(config, *parts), "# auto:team の設定\n")
-        self.write(self.pc_file, "# auto:team の設定\n- run: local\n- max-units: 3\n")
-        self.assertEqual(self.team_values(self.team())["max-units"], ("PC 全体", "3"))
-        self.write(self.repo_file, "# auto:team の設定\n- max-units: 2\n")
-        self.assertEqual(self.team_values(self.team())["max-units"], ("リポジトリごと", "2"))
-
-    @runs(SETTINGS_CALL)
-    def test_places_that_cannot_be_read(self):  # 「置き場所」 in ip-auto-team: what cannot be entered or read is no "nothing there", as auto:task's
-        self.write(self.pc_file, "# auto:team の設定\n- run: local\n- notify: webhook\n- slack-webhook-env: PC_HOOK\n")
-        self.write(self.repo_file, "# auto:team の設定\n- notify: slack:dev\n- slack-workspace: Acme\n")
-        places = {"ip-auto-team": self.base, "<host>": os.path.join(self.base, HOST), "<owner>": os.path.join(self.base, HOST, OWNER)}
-        for name, place in places.items():
-            for what in ("a broken link", "a file"):
-                with self.subTest(place=name, what=what):
-                    os.rename(place, place + ".kept")
-                    if what == "a broken link":
-                        os.symlink(os.path.join(self.root, "gone"), place)
-                    else:
-                        Path(place).write_text("", encoding="utf-8")
-                    result = self.team(RUN, ok=False)
-                    os.remove(place)
-                    os.rename(place + ".kept", place)
-                    tiers = ("リポジトリごと", "PC 全体") if name == "ip-auto-team" else ("リポジトリごと",)
-                    self.assertEqual(self.errors(result), [f"{tier}の設定ファイル: {NOT_A_DIRECTORY}{self.shown(place)}" for tier in tiers])
-                    self.assertEqual(self.output(result)["values"], [], "neither the PC's Webhook nor the defaults stand in for it")
-        # the tier's own file as a broken link
-        kept = self.repo_file + ".kept"
-        os.rename(self.repo_file, kept)
-        os.symlink(os.path.join(self.root, "gone.md"), self.repo_file)
-        result = self.team(RUN, ok=False)
-        os.remove(self.repo_file)
-        os.rename(kept, self.repo_file)
-        self.assertEqual(self.errors(result), [f"リポジトリごとの設定ファイル: {UNREADABLE}{self.shown(self.repo_file)}"])
-        self.assertEqual(self.output(result)["read"], [self.shown(self.pc_file)], "only the readable file is read")
-
-    @runs(SETTINGS_CALL)
-    def test_directories_that_cannot_be_listed(self):  # the searches in ip-auto-team that fail are no "none there" either, as auto:task's
-        if os.geteuid() == 0:
-            self.skipTest("root は読む権限の無いディレクトリも読めるので、find が失敗しない")
-        self.write(self.pc_file, "# auto:team の設定\n- run: local\n")
-        # the lower-case <host> that can be passed through but not listed (0o300): a file named in other case in it is not known;
-        # on a file system that tells case, also an upper-case one that cannot be opened at all, beside no lower-case one
-        places = [(HOST, 0o300)] + ([(HOST.upper(), 0)] if tells_case(self.base) else [])
-        for name, mode in places:
-            with self.subTest(name=name, mode=oct(mode)):
-                hidden = os.path.join(self.base, name)
-                os.makedirs(hidden)
-                os.chmod(hidden, mode)
-                try:
-                    result = self.team(ok=False)
-                finally:
-                    os.chmod(hidden, 0o700)
-                    os.rmdir(hidden)
-                self.assertEqual(self.errors(result), [UNCASED + "~/.config/ip-auto-team"])
-                self.assertEqual(self.output(result)["files"]["repo"], {"path": self.repo_file, "state": "blocked"})
-        # no path from origin, and a directory under ip-auto-team that cannot be listed: it may hide this repository's file
-        hidden = os.path.join(self.base, HOST, OWNER)
-        os.makedirs(hidden)
-        os.chmod(hidden, 0)
-        self.addCleanup(os.chmod, hidden, 0o700)
-        self.origin(None)
-        result = self.team(ok=False)
-        self.assertEqual(self.errors(result), [UNSEARCHABLE.replace("~/.config/ip-auto ", "~/.config/ip-auto-team ")])
-        self.assertEqual(self.output(result)["read"], [self.shown(self.pc_file)])
-
-    @runs(SETTINGS_CALL)
-    def test_the_order(self):  # AC-7: argument > environment > repository > PC > default, item by item; the notice group from one tier
-        self.write(self.pc_file, "# auto:team の設定\n- run: local\n- notify: webhook\n- slack-webhook-env: PC_HOOK\n- max-units: 2\n"
-                                 "- daily-units: 5\n- inbox: 決め事\n")
-        self.write(self.repo_file, "# auto:team の設定\n- scope: ラベル backend の課題\n- notify: slack:dev\n- slack-workspace: Acme\n"
-                                   "- max-units: 3\n- trusted-bots: renovate[bot]\n")
-        self.env.update(AUTO_TEAM_DAILY_UNITS="7", AUTO_TEAM_DRY_RUN="off", AUTO_TEAM_SCOPE="")
-        result = self.team(("--max-units", "4"), ("--inbox", INBOX_URL))
-        self.assertEqual(self.output(result)["read"], [self.shown(self.repo_file), self.shown(self.pc_file)])
-        self.assertEqual(self.team_values(result), {
-            "run": ("PC 全体", "local"),
-            "scope": ("リポジトリごと", "ラベル backend の課題"),  # an empty variable is no value
-            "notify": ("リポジトリごと", "slack:dev"),
-            "slack-workspace": ("リポジトリごと", "Acme"),
-            "slack-webhook-env": ("既定", None),  # 「通知の組」: not from below the tier notify came from
-            "github-account": ("既定", None),
-            "dry-run": ("環境変数", "off"),
-            "max-units": ("引数", "4"),
-            "max-failures": ("既定", None),
-            "daily-units": ("環境変数", "7"),
-            "max-waiting": ("既定", None),
-            "lock-hours": ("既定", None),
-            "inbox": ("引数", INBOX_URL),
-            "trusted-bots": ("リポジトリごと", "renovate[bot]"),
-        })
-        self.assertEqual(self.output(result)["unset"], ["PC_HOOK"], "every tier's name, used or not")
-        # every item's variable is the table's name
-        os.remove(self.repo_file)
-        os.remove(self.pc_file)
-        given = {"run": "cloud", "scope": "PROJ の課題", "notify": "webhook", "slack-workspace": "Acme", "slack-webhook-env": "TEAM_HOOK",
-                 "github-account": "octo-cat", "dry-run": "on", "max-units": "1", "max-failures": "3", "daily-units": "20", "max-waiting": "10",
-                 "lock-hours": "6", "inbox": "決め事", "trusted-bots": "dependabot,renovate[bot]"}
-        self.env.update({TEAM_VARIABLES[item]: value for item, value in given.items()})
-        self.assertEqual(self.team_values(self.team()), {item: ("環境変数", value) for item, value in given.items()})
-
-    @runs(SETTINGS_CALL)
-    def test_the_shapes_of_values(self):  # AC-7: run, dry-run, the counts and inbox, the same for an argument, a variable and a file
-        counts = ("max-units", "max-failures", "daily-units", "max-waiting", "lock-hours")
-        good = {"run": ("cloud", "local"), "dry-run": ("on", "off"), "inbox": ("決め事", "my inbox", "a" * 40, "受け箱-2", INBOX_URL),
-                "scope": ("ラベル auto-team-x の課題",), **{item: ("1", "12") for item in counts}}
-        # inbox's name: no spaces around it, and nothing unseen in it (a tab, a zero-width space, a right-to-left override)
-        unseen = ("a\tb", "a\u200bb", "a\u202eb")
-        bad = {"run": ("Cloud", "remote", "cloud local", ""), "dry-run": ("yes", "ON", "true"),
-               "inbox": ("a" * 41, "two  spaces", "back`tick", "a<b", "a&b", "x://y", "http://claude.ai/artifact/abc", INBOX_URL + "/x",
-                         "https://claude.ai/artifact/", "https://example.com/abc", "see " + INBOX_URL, " a", "a ", *unseen),
-               "scope": ("see https://example.com/x",), **{item: ("0", "-1", "1.5", "01", "x") for item in counts}}
-        for item, values in good.items():
-            beside = () if item == "run" else (RUN,)
-            for value in values:
-                with self.subTest(good=item, value=value):
-                    self.assertEqual(self.team_values(self.team(*beside, (f"--{item}", value)))[item], ("引数", value))
-                    self.env[TEAM_VARIABLES[item]] = value
-                    self.assertEqual(self.team_values(self.team(*beside))[item], ("環境変数", value))
-                    del self.env[TEAM_VARIABLES[item]]
-                    self.write(self.pc_file, f"# auto:team の設定\n- {item}: {value}\n")
-                    self.assertEqual(self.team_values(self.team(*beside))[item], ("PC 全体", value))
-                    os.remove(self.pc_file)
-        for item, values in bad.items():
-            beside = () if item == "run" else (RUN,)
-            for value in values:
-                with self.subTest(bad=item, value=value):
-                    if value:  # an empty argument is no value of a variable or a file's line
-                        self.env[TEAM_VARIABLES[item]] = value
-                        self.assertEqual(self.errors(self.team(*beside, ok=False)), [f"環境変数 {TEAM_VARIABLES[item]} の値の形が合わない"])
-                        del self.env[TEAM_VARIABLES[item]]
-                    if value and value == value.strip(" \t"):  # a file's line drops the spaces around its value: only what is inside is its own
-                        self.write(self.pc_file, f"# auto:team の設定\n- {item}: {value}\n")
-                        self.assertEqual(self.errors(self.team(*beside, ok=False)), [f"PC 全体の設定ファイル: 2 行目の {item} の値の形が合わない"])
-                        os.remove(self.pc_file)
-                    result = self.team(*beside, (f"--{item}", value), ok=False)
-                    self.assertEqual(self.errors(result), [f"引数 --{item} の値の形が合わない"])
-                    # with an error, only the notice group (settings.md 「出力」 `values`), so the run does not go on
-                    self.assertEqual([row["item"] for row in self.output(result)["values"]], GROUP)
-        self.assertTrue(all(value == value.strip(" \t") for value in unseen), "the unseen characters are checked in a file too")
-
-    @runs(SETTINGS_CALL)
-    def test_names_of_either_skills_variables(self):  # settings.md 「値の確かめ」: as auto:task's (SettingsTest), and auto:task's names too
-        # the variable that holds the Webhook's URL is never a setting variable of either skill: with auto:task on the same PC,
-        # AUTO_TASK_NOTIFY holding auto:team's URL would stop auto:task on every run (a URL-like value), and the other way round
-        for name in SETTING_NAMES:
-            with self.subTest(name=name):
-                result = self.team(RUN, ("--notify", "webhook"), ("--slack-webhook-env", name), ok=False)
-                self.assertEqual(self.errors(result), [f"引数 --slack-webhook-env の値の形が合わない{NOT_A_HOOK}"])
-                self.assertEqual(self.output(result)["unset"], [], "never a name to take out")
-                self.env[TEAM_VARIABLES["slack-webhook-env"]] = name
-                self.assertEqual(self.errors(self.team(RUN, ("--notify", "webhook"), ok=False)),
-                                 [f"環境変数 {TEAM_VARIABLES['slack-webhook-env']} の値の形が合わない{NOT_A_HOOK}"])
-                del self.env[TEAM_VARIABLES["slack-webhook-env"]]
-                self.write(self.pc_file, f"# auto:team の設定\n- notify: webhook\n- slack-webhook-env: {name}\n")
-                try:
-                    self.assertEqual(self.errors(self.team(RUN, ok=False)),
-                                     [f"PC 全体の設定ファイル: 3 行目の slack-webhook-env の値の形が合わない{NOT_A_HOOK}"])
-                finally:
-                    os.remove(self.pc_file)
-        # a name that only has one of them inside is the person's own
-        for name in ("MY_AUTO_TASK_HOOK", "SLACK_AUTO_TEAM", "AUTO_TASKS_HOOK", "AUTO_TEAMS"):
-            with self.subTest(name=name):
-                self.assertEqual(self.output(self.team(RUN, ("--notify", "webhook"), ("--slack-webhook-env", name), ok=None))["unset"], [name])
-
-    @runs(SETTINGS_CALL)
-    def test_run_is_required(self):  # settings.md 「`auto:team` の項目の形」: no tier has run, an error as any other (the group only, exit 10)
-        result = self.team(ok=False)
-        self.assertEqual(self.errors(result), [RUN_MISSING])
-        self.assertEqual([row["item"] for row in self.output(result)["values"]], GROUP, "the notice group only: no run with them")
-        self.env["TEAM_HOOK"] = "https://hooks.slack.com/services/T0/B0/n0tInTheOutput"
-        result = self.team(("--notify", "webhook"), ("--slack-webhook-env", "TEAM_HOOK"), ok=False)
-        self.assertEqual(self.errors(result), [RUN_MISSING])
-        self.assertEqual(self.values(result, GROUP), {"notify": ("引数", "webhook"), "slack-workspace": ("既定", None),
-                                                      "slack-webhook-env": ("引数", "TEAM_HOOK")})
-        self.assertIsNone(self.output(result)["unusable"])
-        self.assertNotIn("n0tInTheOutput", result.stdout)
-        # from any tier, it is there
-        self.write(self.repo_file, "# auto:team の設定\n- run: cloud\n")
-        self.assertEqual(self.team_values(self.team())["run"], ("リポジトリごと", "cloud"))
-        os.remove(self.repo_file)
-        self.write(self.pc_file, "# auto:team の設定\n- run: local\n")
-        self.assertEqual(self.team_values(self.team())["run"], ("PC 全体", "local"))
-        os.remove(self.pc_file)
-        self.env["AUTO_TEAM_RUN"] = "local"
-        self.assertEqual(self.team_values(self.team())["run"], ("環境変数", "local"))
-        del self.env["AUTO_TEAM_RUN"]
-        self.assertEqual(self.team_values(self.team(("--run", "cloud")))["run"], ("引数", "cloud"))
-        # auto:task has no required item: nothing given is no error, as before
-        self.assertEqual(self.output(self.resolve())["errors"], [])
-
-    @runs(SETTINGS_CALL)
-    def test_what_is_left_to_the_run(self):  # --no-required: auto:team-setup shows and checks settings that leave run to the arguments
-        self.write(self.pc_file, "# auto:team の設定\n- dry-run: off\n- max-units: 2\n")
-        result = self.team(options=("--no-required", "--lines"))
-        self.assertEqual(self.output(result)["errors"], [])
-        found = self.team_values(result)
-        self.assertEqual((found["run"], found["dry-run"]), (("既定", None), ("PC 全体", "off")), "every item, with run not given")
-        draft = os.path.join(self.tmp, "draft.md")
-        Path(draft).write_text("# auto:team の設定\n- dry-run: on\n", encoding="utf-8")
-        self.assertEqual(self.team_values(self.team(options=("--no-required", f"--draft pc '{sq(draft)}'")))["dry-run"], ("PC 全体", "on"))
-        # only the required check is left out: the other errors stay, and so does the check across the items
-        self.assertEqual(self.errors(self.team(("--dry-run", "yes"), options=("--no-required",), ok=False)), ["引数 --dry-run の値の形が合わない"])
-        self.assertEqual(self.errors(self.team(("--run", "cloud"), options=("--no-required",), ok=False)),
-                         [CLOUD_ONE_UNIT.format("引数", "PC 全体")])
-        # auto:task has nothing required: the same with or without it
-        plain, left = self.resolve(ok=None), self.resolve(options=("--no-required",), ok=None)
-        self.assertEqual((left.returncode, left.stdout, left.stderr), (plain.returncode, plain.stdout, plain.stderr))
-
-    @runs(SETTINGS_CALL)
-    def test_only_inbox_keeps_a_url(self):  # 「URL らしい値」: the receiving box's URL in another item is hidden and refused like any URL
-        self.write(self.pc_file, "# auto:team の設定\n- run: local\n- scope: https://claude.ai/artifact/x\n")
-        result = self.team(options=("--lines",), ok=False)
-        self.assertEqual(self.output(result)["lines"], {"pc": ["# auto:team の設定", "- run: local", "- scope: <URL らしい値を伏せた>"]})
-        self.assertEqual(self.errors(result), ["PC 全体の設定ファイル: 3 行目の scope の値の形が合わない"])
-        self.assertNotIn("claude.ai/artifact", result.stdout)
-        # in inbox too, only a value that is all of a receiving box's URL is kept: a Webhook's URL, or a box's URL with more, is hidden
-        for value in ("https://hooks.slack.com/services/T0/B0/n0tInTheOutput", INBOX_URL + "/x", "see " + INBOX_URL):
-            with self.subTest(inbox=value):
-                self.write(self.pc_file, f"# auto:team の設定\n- run: local\n- inbox: {value}\n")
-                result = self.team(options=("--lines",), ok=False)
-                self.assertEqual(self.output(result)["lines"], {"pc": ["# auto:team の設定", "- run: local", "- inbox: <URL らしい値を伏せた>"]})
-                self.assertEqual(self.errors(result), ["PC 全体の設定ファイル: 3 行目の inbox の値の形が合わない"])
-                for part in ("hooks.slack.com", "n0tInTheOutput", "claude.ai"):
-                    self.assertNotIn(part, result.stdout)
-
-    @runs(SETTINGS_CALL)
-    def test_the_cloud_takes_one_unit(self):  # AC-7: `run` cloud with `max-units` 2 or more is an error naming both places, not values
-        self.write(self.pc_file, "# auto:team の設定\n- run: cloud\n")
-        self.write(self.repo_file, "# auto:team の設定\n- max-units: 2\n")
-        for given, env, expected in (
-            ((), {}, [CLOUD_ONE_UNIT.format("PC 全体", "リポジトリごと")]),
-            ((("--run", "cloud"),), {"AUTO_TEAM_MAX_UNITS": "30"}, [CLOUD_ONE_UNIT.format("引数", "環境変数")]),
-            ((("--max-units", "1"),), {}, []),
-            ((("--run", "local"),), {}, []),
-            ((("--max-units", "0"),), {}, ["引数 --max-units の値の形が合わない"]),  # a wrong count is its own error only
-            ((("--run", "Cloud"),), {}, ["引数 --run の値の形が合わない"]),
-        ):
-            with self.subTest(given=given, env=env):
-                self.env.update(env)
-                result = self.team(*given, ok=None)
-                for name in env:
-                    del self.env[name]
-                if expected:
-                    self.assertEqual(self.errors(result), expected)
-                    self.assertEqual([row["item"] for row in self.output(result)["values"]], GROUP, "the notice group only: no run with them")
-                    self.assertNotIn("30", "".join(self.errors(result)))
-                else:
-                    self.assertEqual(result.returncode, 0)
-                    self.assertEqual(self.output(result)["errors"], [])
-        os.remove(self.repo_file)
-        self.assertEqual(self.team_values(self.team())["max-units"], ("既定", None), "cloud, and the default of one unit: no error")
-
-    @runs(SETTINGS_CALL)
-    def test_what_auto_team_setup_adds(self):  # --lines keeps the receiving box's URL only; --draft and --setup-pc as auto:setup's
-        hook = "https://hooks.slack.com/services/T0/B0/n0tInTheOutput"
-        self.write(self.pc_file, f"# auto:team の設定\n- run: local\n- inbox: {INBOX_URL}\n- scope: {hook}\n- notify: none\n")
-        result = self.team(options=("--lines",), ok=False)
-        self.assertEqual(self.output(result)["lines"], {"pc": ["# auto:team の設定", "- run: local", f"- inbox: {INBOX_URL}",
-                                                               "- scope: <URL らしい値を伏せた>", "- notify: none"]})
-        self.assertEqual(self.errors(result), ["PC 全体の設定ファイル: 4 行目の scope の値の形が合わない"])
-        self.assertNotIn("n0tInTheOutput", result.stdout)
-        draft = os.path.join(self.tmp, "draft.md")
-        Path(draft).write_text("# auto:team の設定\n- run: cloud\n- dry-run: off\n", encoding="utf-8")
-        for options in ((f"--draft pc '{sq(draft)}'",), ("--setup-pc", f"--draft pc '{sq(draft)}'")):
-            with self.subTest(options=options):
-                found = self.team_values(self.team(options=options))
-                self.assertEqual((found["run"], found["dry-run"]), (("PC 全体", "cloud"), ("PC 全体", "off")))
-        Path(draft).write_text("# auto:task の設定\n- run: cloud\n", encoding="utf-8")
-        self.assertEqual(self.errors(self.team(options=(f"--draft pc '{sq(draft)}'",), ok=False)),
-                         ["PC 全体の設定ファイル: 1つ目の空でない行が見出しでない"])
-
-    @runs(SETTINGS_CALL)
-    def test_auto_task_as_before(self):  # AC-7: `--skill task` says what no `--skill` says, byte for byte
-        self.write(self.task_pc_file, "# auto:task の設定\n- notify: webhook\n- slack-webhook-env: PC_HOOK\n- max-new: 2\n")
-        self.write(self.pc_file, "# auto:team の設定\n- run: cloud\n")
-        for args, options in (((), ()), ((("--max-new", "0"),), ()), ((), ("--lines",)), ((("--run", "cloud"),), ()),
-                              ((("--slack-webhook-env", "AUTO_TEAM_HOOK"),), ())):
-            with self.subTest(args=args, options=options):
-                plain = self.resolve(*args, options=options, ok=None)
-                task = self.resolve(*args, options=("--skill task",) + options, ok=None)
-                self.assertEqual((task.returncode, task.stdout, task.stderr), (plain.returncode, plain.stdout, plain.stderr))
-        self.assertEqual(self.values(self.resolve(options=("--skill task",)))["max-new"], ("PC 全体", "2"))
-        self.assertEqual(self.errors(self.resolve(("--run", "cloud"), ok=False)), ["引数 --run は知らない引数"], "auto:team's items are not auto:task's")
-
-    @runs(SETTINGS_CALL)
-    def test_a_wrong_skill(self):  # only task and team; a wrong call says so on stderr with exit 2, and no JSON
-        for tail in (" --skill other --", " --skill TEAM --", " --skill", " --skill team --skill --"):
-            with self.subTest(tail=tail):
-                result = self.resolve(tail=tail, ok=False)
-                self.assertEqual((result.returncode, result.stdout), (2, ""))
-                self.assertRegex(result.stderr, r"^settings\.sh: --skill")
 
 
 class Receiver(http.server.BaseHTTPRequestHandler):
@@ -3613,8 +3152,8 @@ class PrepareTest(GitCase):
 
     @staticmethod
     def fetching(skill: str) -> dict[str, str]:
-        """What 「取ってくる」 is filled with when `skill` runs it: the names taken out, and the table's argument for it."""
-        return {**UNSET, "取ってくるときの引数": SKILL_VALUES[skill]["取ってくるときの引数"]}
+        """What 「取ってくる」 is filled with when `skill` runs it: the names taken out."""
+        return dict(UNSET)
 
     def clones(self, *options: str, name: str = "clone") -> dict[str, str]:
         """A clone of origin for each skill (as each runs it in its own clone)."""
@@ -3651,25 +3190,6 @@ class PrepareTest(GitCase):
                 self.assertEqual(self.sha(clone, "origin/claude/proj-1--fix"), self.fix)
                 self.assertEqual(self.git(clone, "rev-list", "--count", "origin/main").strip(), "2")
                 self.assertEqual(self.git(clone, "merge-base", "origin/main", "origin/claude/proj-1--fix").strip(), self.base, "the fork point can be read")
-
-    @runs(PREPARE_FETCH, PREPARE_UNSHALLOW)
-    def test_fetch_prunes_for_auto_team(self):  # 「取ってくる」 with the table's argument: a branch origin lost
-        # auto:team runs again and again in its one dedicated clone: its fetch takes the tracking ref of a branch origin no
-        # longer has away, so the branch is not read as still there; auto:task's fetch keeps it, as it did before
-        gone = "claude/proj-1--fix"
-        full, shallow = self.clones(), self.clones("--depth", "1", name="shallow")
-        for skill in SKILL_VALUES:  # both have the branch's tracking ref before origin loses it
-            self.sh(PREPARE_FETCH, self.fetching(skill), cwd=full[skill])
-            self.git(shallow[skill], "fetch", "-q", "--depth", "1", "origin", f"+refs/heads/{gone}:refs/remotes/origin/{gone}")
-        self.git(self.seed, "push", "-q", "origin", "--delete", gone)
-        for skill in SKILL_VALUES:
-            with self.subTest(skill=skill):
-                self.sh(PREPARE_FETCH, self.fetching(skill), cwd=full[skill])
-                self.sh(PREPARE_UNSHALLOW, self.fetching(skill), cwd=shallow[skill])
-                for clone in (full[skill], shallow[skill]):
-                    remotes = self.git(clone, "for-each-ref", "--format=%(refname)", "refs/remotes/origin/").split()
-                    self.assertIn("refs/remotes/origin/main", remotes)
-                    self.assertEqual(f"refs/remotes/origin/{gone}" in remotes, skill == "task", remotes)
 
     @runs(PREPARE_TOPLEVEL, PREPARE_FINGERPRINT)
     def test_the_checkout_mark(self):  # 「手元のチェックアウトの印」 (light; test_auto_skill.py runs it in depth)
@@ -3758,15 +3278,15 @@ class WorktreeTest(GitCase):
         self.git(None, "clone", "-q", self.origin, self.clone)
 
     def form_passes(self, name: str, skill: str = "task") -> bool:
-        return self.sh(GIT_FORM, {"ブランチ名": sq(name), "ブランチの接頭辞": SKILL_VALUES[skill]["ブランチの接頭辞"]}, ok=None).returncode == 0
+        return self.sh(GIT_FORM, {"ブランチ名": sq(name)}, ok=None).returncode == 0
 
     @runs(GIT_KEY, GIT_FORM)
     def test_branch_name(self):  # 「ブランチ名」: the key (lower case, one hyphen per run, none at the ends) and the form
         for key, expected in (("PROJ-12", "proj-12"), ("owner/repo#3", "owner-repo-3"), ("A__1-2", "a-1-2"), ("-x-", "x"), ("ÄB-1", "b-1"), ("Fix Login!", "fix-login")):
             with self.subTest(key=key):
                 self.assertEqual(self.sh(GIT_KEY, {"キー": sq(key)}).stdout, expected)
-        for skill, other in (("task", "team"), ("team", "task")):  # AC-6: one form, each skill's prefix; the other's branch fails
-            prefix, theirs = SKILL_VALUES[skill]["ブランチの接頭辞"], SKILL_VALUES[other]["ブランチの接頭辞"]
+        for skill, other in (("task", "team"),):  # another skill's branch fails
+            prefix, theirs = SKILL_VALUES[skill]["ブランチの接頭辞"], f"auto-{other}/"
             name = prefix + self.sh(GIT_KEY, {"キー": "owner/repo#3"}).stdout + "--" + self.sh(GIT_KEY, {"キー": "Fix Login!"}).stdout
             self.assertTrue(self.form_passes(name, skill), name)
             for good in (f"{prefix}proj-12--fix-login", f"{prefix}a--b"):
@@ -3797,9 +3317,7 @@ class WorktreeTest(GitCase):
           SKILL_MERGE_BASE, GIT_PUSH, SKILL_LOG, GIT_WORKTREE_REMOVE)
     def test_worktree_life(self):  # 「作業場所を作る・push する・消す」, from the default branch, a PR's branch and a branch without a PR
         starts = (("main", self.main, self.main, "claude/proj-3--add-x", "task"), ("claude/proj-1--fix", self.pr_head, self.fork, "claude/proj-1--fix", "task"),
-                  ("claude/proj-2--wip", self.wip_head, self.main, "claude/proj-2--wip", "task"),
-                  ("main", self.main, self.main, "auto-team/proj-4--add-y", "team"),  # AC-6: auto:team's mark and branch, the same commands
-                  ("main", self.main, self.main, "feature/proj-5-add-z", "team"))  # a team's own form (contract.md 「ブランチ名」) as `<新しいブランチ>`
+                  ("claude/proj-2--wip", self.wip_head, self.main, "claude/proj-2--wip", "task"))
         places = []
         hooks = self.hooked(self.clone)
         for variable in UNSET_NAMES:  # 「Webhook の環境変数を渡さない」: in the shell, and in no hook nor install
@@ -3813,7 +3331,7 @@ class WorktreeTest(GitCase):
                 root = self.sh(SKILL_PLACE, cwd=self.clone).stdout
                 self.assertEqual(root, os.path.realpath(self.tmp) + "\n")
                 mark = SKILL_VALUES[skill]["作業場所の印"]
-                made = self.sh(GIT_MKTEMP, {"作業場所の置き場所": sq(root[:-1]), "作業場所の印": mark}, cwd=self.clone).stdout
+                made = self.sh(GIT_MKTEMP, {"作業場所の置き場所": sq(root[:-1])}, cwd=self.clone).stdout
                 self.assertTrue(made.endswith("\n"))
                 made = made[:-1]
                 self.assertEqual(os.path.dirname(made), root[:-1], "under the place")
@@ -3872,7 +3390,7 @@ class WorktreeTest(GitCase):
             self.assertFalse(os.path.exists(place))
         self.assertEqual([os.path.realpath(path) for path in self.worktree_lines()], [os.path.realpath(self.clone)])
 
-    @runs(SKILL_PLACE, GIT_CODE_PERL, PR_TEMP_TASK, PR_TEMP_TEAM)
+    @runs(SKILL_PLACE, GIT_CODE_PERL, PR_TEMP_TASK)
     def test_the_place_and_the_coordinators_form(self):  # SKILL.md 「作業場所」, git.md 「コマンドを走らせる場所」, github-pr.md 「一時ファイル」
         real = os.path.realpath(self.tmp)
         # the place: TMPDIR (/tmp when it is not there or empty) with its links followed and no `/` at its end
@@ -3891,7 +3409,7 @@ class WorktreeTest(GitCase):
                 self.assertEqual((result.returncode, result.stdout), (1, ""), "the run stops as an environment problem")
         self.env["TMPDIR"] = self.tmp
         # the temporary files: each skill's mark, under the place, made empty and for the user alone
-        for key, mark in ((PR_TEMP_TASK, "auto-task-file."), (PR_TEMP_TEAM, "auto-team-file.")):
+        for key, mark in ((PR_TEMP_TASK, "auto-task-file."),):
             with self.subTest(file=mark):
                 made = self.sh(key, {"作業場所の置き場所": sq(real)}).stdout[:-1]
                 self.assertEqual(os.path.dirname(made), real)
@@ -4030,7 +3548,7 @@ class WorktreeTest(GitCase):
                 Path(place, "a.txt").write_text(f"{skill}\n", encoding="utf-8")
                 self.sh(GIT_STAGE, table)
                 message = os.path.join(self.tmp, f"{skill}.txt")
-                Path(message).write_text("PROJ-1: fix\n\n" + fill(TRAILER, {**values, "キー": "PROJ-1"}) + "\n", encoding="utf-8")
+                Path(message).write_text("PROJ-1: fix\n\n" + fill(TRAILER, {"キー": "PROJ-1"}) + "\n", encoding="utf-8")
                 self.sh(GIT_COMMIT, {**table, "メッセージのファイル": sq(message)})
                 self.assertIn(f"\n{values['トレーラーのキー']}: PROJ-1\n", self.sh(SKILL_LOG, table, cwd=self.clone).stdout)
                 for each in SKILL_VALUES.values():  # its own key only: the other skill's history reads nothing from it
@@ -4114,7 +3632,7 @@ class HistoryTest(GitCase):
         self.assertEqual({name: continued(lines) for name, lines in trailers.items() if continued(lines)}, {"claude/proj-1--fix": "PROJ-1"})
 
     def form_passes(self, name: str) -> bool:
-        return self.sh(GIT_FORM, {"ブランチ名": sq(name), "ブランチの接頭辞": SKILL_VALUES["task"]["ブランチの接頭辞"]}, ok=None).returncode == 0
+        return self.sh(GIT_FORM, {"ブランチ名": sq(name)}, ok=None).returncode == 0
 
     @runs(SKILL_LS_KEY, GIT_KEY)
     def test_branches_of_a_ticket(self):  # 「未着手」: the branches of one ticket's key and no other's; empty when there are none

@@ -36,11 +36,10 @@ RULES = {name: DEV / "skills" / name / "references" / "unattended.md" for name i
 TRACKER_UNATTENDED = PLUGINS / "tracker" / "skills" / "issue" / "references" / "unattended.md"
 LOOP_UNATTENDED = PLUGINS / "review" / "skills" / "loop" / "references" / "unattended.md"
 AUTO_TASK = PLUGINS / "auto" / "skills" / "task" / "SKILL.md"
-TEAM = PLUGINS / "auto" / "skills" / "team"
 RECORD = PLUGINS / "inbox" / "skills" / "ask" / "references" / "record.md"
 HEAD = "無人で呼ばれたとき（`--unattended`）"
 # team AC-2 asks for these; the auto:team side checks them too (tests/test_auto_team.py)
-VERSIONS = {"tracker": "0.9.0", "review": "0.10.0", "dev": "0.8.0"}
+VERSIONS = {"tracker": "0.10.0", "review": "0.10.1", "dev": "0.8.1"}
 # the inbox question's items a caller fills in itself: who asks, the key, the task, what else is held up, links and files
 CALLER_ITEMS = {"asker", "key", "task", "refs"}
 # review's Step 1 「外す環境変数」 (the names it takes out of the repository's code and git) came in review 0.9.0 (54fc3d5);
@@ -51,7 +50,6 @@ REVIEW_TAKES_NAMES_SINCE = "0.9.0"
 # which an unattended build stops on, so it needs this review
 REVIEW_STOPS_ON_A_CUT_OFF_SINCE = "0.10.0"
 REVIEW = PLUGINS / "review"
-FLOW = TEAM / "references" / "flow.md"
 
 
 def read(path: Path) -> str:
@@ -371,10 +369,6 @@ class SpecRulesTest(unittest.TestCase):  # team AC-44: spec's rules
             with self.subTest(word=word):
                 self.assertIn(word, approval)
 
-    def test_approval_line_is_what_auto_team_expects(self):  # auto:team is in the same repository: no skipping
-        flow = flat(read(FLOW))
-        self.assertIn("`- 承認: 無人（auto:team。受け入れ条件は <課題のキー> の人の書いた文から）`", flow)
-
     def test_stops(self):
         body = self.heads["止まるとき"]
         self.assertEqual(re.findall(r"(?m)^- `([^`]+)`", body), ["渡されたものが足りない", "作業ディレクトリの状態", "書けない"])
@@ -396,14 +390,6 @@ class SpecRulesTest(unittest.TestCase):  # team AC-44: spec's rules
             with self.subTest(word=word):
                 self.assertIn(word, flat(body))
 
-    def test_auto_team_takes_the_question_as_it_is(self):  # auto:team adds who asks, the key and the task, and sends it on (no skipping)
-        waiting = read(TEAM / "references" / "waiting.md")
-        decision = json.loads(re.search(r"```json\n(.*?)```", waiting, re.S).group(1))["decision"]
-        question = json_block(self.heads["問いの形"])
-        self.assertLessEqual(set(question), set(decision))
-        self.assertEqual(set(decision) - set(question), {"asker", "key", "task", "refs"})
-        self.assertIn("`asker`・`key`・`task` を足して渡す", flat(waiting))
-
     def test_result(self):
         body = self.heads["結果"]
         report = re.search(r"```markdown\n(.*?)```", body, re.S).group(1)
@@ -412,15 +398,6 @@ class SpecRulesTest(unittest.TestCase):  # team AC-44: spec's rules
         self.assertEqual(re.findall(r"(?m)^## (.+)$", report), ["問い", "決めたこと", "止まった理由"])
         self.assertIn("`（無人で決めた）` と書いた方針ごとに", report)
         self.assertIn("「問いの形」の JSON を1件ずつ", report)
-
-    def test_states_auto_team_reads(self):  # every state of the result is one that auto:team's 「要件・設計」 handles by name
-        states = [state.strip() for state in re.search(r"\*\*状態\*\*: ([^\n]+)", self.heads["結果"]).group(1).split("|")]
-        self.assertGreaterEqual(len(states), 2, "the states of the result are found")
-        flow = flat(sections(read(FLOW))["要件・設計"])  # auto:team is in the same repository: no skipping when it is not found
-        for state in states:
-            with self.subTest(state=state):
-                self.assertIn(f"`{state}`", flow)
-
 
 class BuildRulesTest(unittest.TestCase):  # team AC-44: build's rules
     def setUp(self):
@@ -508,22 +485,6 @@ class BuildRulesTest(unittest.TestCase):  # team AC-44: build's rules
                      "始めずに止まったときは仕様書・作業の種類、`時間切れ` のときはそれまでの周回・チェック・直したもの・変更も"):
             with self.subTest(word=word):
                 self.assertIn(word, body)
-
-    def test_states_auto_team_reads(self):  # every state build reports unattended is one that auto:team's 「実装〜PR」 handles by name
-        # Step 5's states (「完了（未確認の Must/Should が N件）」 is 「完了」 with a count), less the one these rules never use, plus the ones they add
-        step5 = [re.sub(r"（.*）$", "", state.strip()) for state in re.search(r"\*\*状態\*\*: ([^\n]+)", read(SKILLS["build"])).group(1).split("|")]
-        report = flat(self.heads["報告（Step 5 の形のまま）"])
-        added = backticked(re.search(r"\*\*状態\*\*の値に(.+?)を足す", report).group(1))
-        unused = backticked(re.search(r"（聞かないので(.+?)は使わない）", report).group(1))
-        self.assertTrue(added and unused, "the report rule names what it adds and what it leaves out")
-        self.assertLessEqual(set(unused), set(step5), "what it leaves out is one of Step 5's")
-        states = list(dict.fromkeys(state for state in step5 + added if state not in unused))
-        self.assertGreaterEqual(len(states), 4, "the states are found")
-        flow = flat(sections(read(FLOW))["実装〜PR"])  # auto:team is in the same repository: no skipping when it is not found
-        for state in states:
-            with self.subTest(state=state):
-                self.assertIn(f"`{state}`", flow)
-
 
 class GitRuleTest(unittest.TestCase):  # with the secrets around, the rules' git runs as auto:task's and review:loop's does
     def test_every_git_is_a_read_or_runs_with_the_names_taken_out(self):
