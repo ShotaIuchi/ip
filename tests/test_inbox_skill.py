@@ -159,6 +159,24 @@ SAMPLES = [
 ]
 
 
+def repository_copies() -> set[Path]:
+    """The copy place in the repository and everything in it. A person who uses the inbox here has one too."""
+    place = ROOT / ".ip-inbox-copies"
+    return {place, *place.rglob("*")} if place.exists() else set()
+
+
+def setUpModule() -> None:
+    global COPIES_BEFORE
+    COPIES_BEFORE = repository_copies()
+
+
+def tearDownModule() -> None:
+    """The tests leave no copies in the repository: only what was not there before them counts."""
+    left = sorted(map(str, repository_copies() - COPIES_BEFORE))
+    if left:
+        raise AssertionError(f"the tests left copies in the repository: {left}")
+
+
 def read(path: Path) -> str:
     return path.read_text(encoding="utf-8")
 
@@ -758,7 +776,6 @@ class PluginShapeTest(unittest.TestCase):
             for module in re.findall(r"(?m)^(?:from|import)\s+(\w+)", read(path)):
                 with self.subTest(script=path.name, module=module):
                     self.assertIn(module, {*sys.stdlib_module_names, "__future__", *local.get(path, ())})
-        self.assertFalse((ROOT / ".ip-inbox-copies").exists(), "the tests leave no copies in the repository")
 
 
 class ReadmeTest(unittest.TestCase):
