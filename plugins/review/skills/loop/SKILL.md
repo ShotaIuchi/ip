@@ -69,7 +69,7 @@ argument-hint: "[<対象: 空 | since <ref> | branch BASE..HEAD | ファイル�
 
 ## 無人で呼ばれたとき（`--unattended`）
 
-定期実行のスキル（`auto:task`・`auto:team`）が、人のいないところで呼ぶときに付ける。決まり（当てはまる条件を含む）は `references/unattended.md`（この SKILL.md のディレクトリからの相対パス）にある。
+定期実行のスキル（`auto:task`）が、人のいないところで呼ぶときに付ける。決まり（当てはまる条件を含む）は `references/unattended.md`（この SKILL.md のディレクトリからの相対パス）にある。
 `--unattended` が付いたときは、最初にそれを読んで従う。付いていなければ読まず、この文書のとおりに動く。
 
 ## Step 1 — 準備する

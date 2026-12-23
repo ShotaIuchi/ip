@@ -8,8 +8,7 @@ it never asks (it stops with the kind and the reason in the report, also when th
 without a check, leaves doubtful files untracked after comparing the exact paths, works in a caller's working place (the
 repository root for everything, the checks run inside it on every call, the fixer told the same), and takes the marks of
 the diff and the untracked files before and after the review, "done" needing them equal. It holds only in a turn whose
-starting message (a scheduled run's and `/loop`'s too) starts at one of the entries (`/auto:task`, and `/auto:team` with
-`/loop <間隔> /auto:team …` since docs/specs/2026-12-11-auto-team.md, team AC-41), listed as a copy of the one list in
+starting message (a scheduled run's and `/loop`'s too) starts at one of the entries (`/auto:task`), listed as a copy of the one list in
 tracker's unattended.md, the copy checked to be the same table and the same line on how an entry is compared (the command's word). The interactive text
 keeps only the fixes that hold for a person's run too: literal paths, file paths only, and a fixer that writes nowhere
 outside and takes the text it reads as data.
@@ -104,6 +103,65 @@ def unattended_rules() -> list[str]:
     return re.findall(r"(?ms)^- (.+?)(?=^- |\Z)", unattended_body())
 
 
+TRACKER_UNATTENDED = ROOT / "plugins" / "tracker" / "skills" / "issue" / "references" / "unattended.md"
+LOOP_UNATTENDED = ROOT / "plugins" / "review" / "skills" / "loop" / "references" / "unattended.md"
+
+
+class CommandFormTest(unittest.TestCase):  # the forms an unattended run under permission rules refuses: tracker's one text, copied
+    @staticmethod
+    def rules(path: Path) -> list[str]:
+        """The paragraph that says why and the three rules, of a file's 「コマンドの形」."""
+        return sections(path.read_text(encoding="utf-8"))["コマンドの形"].strip().split("\n\n")[:2]
+
+    def test_the_canonical_text(self):
+        body = sections(TRACKER_UNATTENDED.read_text(encoding="utf-8"))["コマンドの形"]
+        why, rules = self.rules(TRACKER_UNATTENDED)
+        for word in ("許可の規則で動き（Claude Code の `--permission-mode dontAsk` など）", "確認に回されて断られる（Claude Code 2.1.349 で確かめた）",
+                     "確認する人がいないので"):
+            with self.subTest(word=word):
+                self.assertIn(word, why)
+        self.assertEqual([line[:2] for line in rules.splitlines() if not line.startswith("  ")], ["- "] * 3, "three rules")
+        for word in ("括弧のサブシェル（`( … )`）を使わない", "シェルが呼び出しをまたいで変数を残さないので、括弧で囲まずに `&&` でつないで書く",
+                     "コマンド置換（`$( … )`）を使わない", "そのコマンドを単独で走らせ、出力を次のコマンドに書く",
+                     "git を `cd` の後に置かない（`cd '<場所>' && git …` は断られる）", "git には `-C '<場所>'` を付け",
+                     # the coordinator never cds (a `cd` stays for the next call and moves the directory its caller counts on); an agent's shell goes back
+                     "場所の要るほかのコマンドは、係（サブエージェント）は `cd '<場所>' && <コマンド>` と書き",
+                     f"まとめ役（スキルを動かしている会話。呼び出し元の会話の中で動くときも）は `cd` せずに `{PERL_RUN} -- '<場所>' <コマンド>` と書く",
+                     "まとめ役の `cd` は次の呼び出しに残り、呼び出し元が頼る今のディレクトリを変えるため",
+                     "`&&`・`|`・`;`・リダイレクトを含むなら `bash -c '<コマンド>'` にして渡す"):
+            with self.subTest(word=word):
+                self.assertIn(word, rules)
+        self.assertIn("この3つの決まり（上の段落を含む）は、無人の決まりのコマンドの形の正本である。`review:loop` の無人の決まりは、"
+                      "ここを指して同じ文を写して持つ", re.sub(r"\n\s*", "", body))
+        self.assertIn("変えるときは、写しも同じに変える", re.sub(r"\n\s*", "", body))
+
+    def test_the_copy(self):
+        self.assertEqual(self.rules(LOOP_UNATTENDED), self.rules(TRACKER_UNATTENDED))
+        self.assertIn("コマンドの形の正本は tracker の `issue` の `references/unattended.md` の「コマンドの形」で、ここにはそれを写してある"
+                      "（入口の一覧と同じ理由で読まない）。変えるときは正本と同じに変える。", sections(UNATTENDED)["コマンドの形"])
+
+
+class NoRealValuesTest(unittest.TestCase):  # team AC-3: no organization, Jira key, Slack channel ID, person or real address
+    PATTERNS = {
+        "Jira のキー": r"\b[A-Z][A-Z0-9]{1,9}-\d+\b",
+        "Slack のチャンネル ID": r"\b[CDG](?=[A-Z0-9]*\d)[A-Z0-9]{8,10}\b",
+        "Webhook の URL": r"hooks\.slack\.com/services/\w",
+        "GitHub の実在のパス": r"github\.com/(?!<)[\w-]+",
+        "Atlassian のサイト": r"[\w-]+\.atlassian\.net",
+        "メールアドレス": r"[\w.+-]+@[\w-]+\.[\w.]+",
+        "メンション": r"(?<![\w`<])@[A-Za-z][\w-]*",
+    }
+
+    def test_unattended_rules(self):
+        for path in (LOOP_UNATTENDED, TRACKER_UNATTENDED):
+            text = path.read_text(encoding="utf-8")
+            for kind, pattern in self.PATTERNS.items():
+                # GitHub mentions no one from a code span: perl's `@ARGV` in a command's form is not a person
+                checked = re.sub(r"`[^`\n]*`", "``", text) if kind == "メンション" else text
+                with self.subTest(path=path.relative_to(ROOT).as_posix(), kind=kind):
+                    self.assertEqual(re.findall(pattern, checked), [])
+
+
 class UnattendedTest(unittest.TestCase):
     def rule(self, *words: str) -> str:
         found = [text for text in unattended_rules() if all(word in text for word in words)]
@@ -147,7 +205,7 @@ class UnattendedTest(unittest.TestCase):
         turn = "今の回を始めたユーザーのメッセージ（定期実行・`/loop` が送ったものを含む）が下の入口の一覧のどれかで始まり"
         for word in ("定期実行のスキル（下の入口の一覧の呼び出し元）", turn, "`loop` がその回の手順の中で呼ばれたときだけ", "`references/unattended.md` と同じ条件",
                      "同じセッションのほかの回が入口で始まっていても", "`--unattended` が付いていても無視して、いつもどおり聞く",
-                     "ユーザーのメッセージはそれでは変わらず", "`auto:task` は AI から呼べず、`auto:team` は AI が呼んでも最初の手順で入口を確かめて止まる", "対話の振る舞いは変えない"):
+                     "ユーザーのメッセージはそれでは変わらず", "`auto:task` は AI から呼べない", "対話の振る舞いは変えない"):
             with self.subTest(word=word):
                 self.assertIn(word, intro)
         tracker = (ROOT / "plugins" / "tracker" / "skills" / "issue" / "references" / "unattended.md").read_text(encoding="utf-8")
@@ -158,8 +216,7 @@ class UnattendedTest(unittest.TestCase):
         canon = tracker.split("## 当てはまるとき", 1)[1].split("\n## ", 1)[0]
         intro = unattended_body().split("\n- ", 1)[0]
         self.assertEqual(entry_list(intro), entry_list(canon))
-        self.assertEqual(len(entry_list(canon)), 5, "a head, its rule, the two entries and how an entry is compared")
-        self.assertIn("`/auto:team-setup …`・`/auto:team-pick …` は、人が使う対話のスキルなので入口でない", entry_list(intro)[-1])
+        self.assertEqual(len(entry_list(canon)), 4, "a head, its rule, the entry and how an entry is compared")
         # what a turn is: the same line as tracker's, so a turn a helper's notice starts stays in the run here too
         self.assertEqual(len(turn_lines(canon)), 1)
         self.assertEqual(turn_lines(intro), turn_lines(canon))
@@ -167,12 +224,11 @@ class UnattendedTest(unittest.TestCase):
                      "別のプラグインのファイルは、置き場所が版ごとに分かれ、別々にも入れられるので読まない", "変えるときは正本と同じに変える"):
             with self.subTest(word=word):
                 self.assertIn(word, intro)
-        self.assertIn("定期実行のスキル（`auto:task`・`auto:team`）", sections(LOOP)[UNATTENDED_HEAD])
+        self.assertIn("定期実行のスキル（`auto:task`）", sections(LOOP)[UNATTENDED_HEAD])
 
     def test_long_commands(self):  # docs/specs/2026-12-11-auto-team.md AC-44 (決めた方針「呼んだスキルの中のコマンドの時間」 after the respec of
         # 2026-12-17): one line. A command cut off (moved to the background, or a time-out from the review it calls) stops the loop with
-        # a time-out, never a pass or a check to fix, and no caller gives a time limit's form (dev:build has the same text:
-        # test_dev_unattended)
+        # a time-out, never a pass or a check to fix, and no caller gives a time limit's form
         rule = re.sub(r"\n\s*", "", self.rule("**長く走るコマンド**: "))
         for word in ("長く走りうるコマンド（チェック・テスト・ビルドなど。係が走らせるものも）は前面で走らせ",
                      "打ち切られたら（バックグラウンドに移ったとき・中で呼んだ `review` が時間切れを返したときも）、直さずに止まって時間切れを返す",

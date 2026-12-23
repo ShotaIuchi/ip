@@ -8,8 +8,7 @@ the versions and the README, the frontmatter and the length limits, that the doc
 the four stop conditions (never by number) and the notification rules the spec fixes, that the PR reference has a REST
 operation for every step the skill takes, that no code runs what the spec rules out (`gh pr`, `gh issue`, GraphQL, force
 push, `--admin`, `--no-verify`, `git reset --hard`, `git rebase`), and that every skill the AI must not start on its own
-also tells Codex so (agents/openai.yaml); auto:team, which `/loop` must be able to run, has no Claude Code flag and stops at its
-entry check instead. The tracker (AC-12, AC-14) and review:loop (AC-13, AC-21) parts are checked in
+also tells Codex so (agents/openai.yaml). The tracker (AC-12, AC-14) and review:loop (AC-13, AC-21) parts are checked in
 test_tracker_skill.py and test_loop_skill.py.
 AC-34: the commands of the references are taken out and run as written. git commands (marking and staging, the person's
 checkout, the branch name's key and form, the base's name, the history checks) run in scratch repositories with none of
@@ -129,12 +128,8 @@ PR_OPERATIONS = {
 # The github-pr.md operations SKILL.md points at by name.
 PR_OPERATIONS_USED = ("リポジトリ", "PR を探す", "PR を作る", "PR の本文を直す", "PR の状態を見る", "チェックの結果", "レビュー", "ブランチの更新",
                       "マージ", "ラベル")
-# 決めた方針「呼ばれ方」, AC-19: the skills the AI must never start on its own (auto:team's: docs/specs/2026-12-11-auto-team.md, AC-1).
+# 決めた方針「呼ばれ方」, AC-19: the skills the AI must never start on its own.
 NO_IMPLICIT = ("auto/skills/task", "auto/skills/team", "quick/skills/hs", "quick/skills/hhs", "rules/skills/scout")
-# docs/specs/2026-12-11-auto-team.md 決めた方針「呼び出しの守り」, AC-1: of those, the ones Claude Code's flag would break. The scheduled
-# turns of `/loop` run only skills the AI may start, and a flagged skill reaches them as plain text, so auto:team has no flag:
-# its first step stops unless the turn began at its entry. Codex's twin (agents/openai.yaml) stays.
-KEPT_BY_THE_ENTRY = ("auto/skills/team",)
 # AC-7: what no code block may run.
 RULED_OUT = re.compile(
     r"(?<![\w-])gh[^\S\n]+(pr|issue)\b|(?<![\w-])gh[^\S\n]+api[^\S\n]+graphql\b|graphql|--admin\b|--no-verify\b"
@@ -571,19 +566,7 @@ class ImplicitInvocationTest(unittest.TestCase):
     def test_every_skill_kept_from_the_ai_has_one(self):  # the same cause everywhere: Claude Code's flag has a Codex twin
         flagged = {path.parent.relative_to(ROOT / "plugins").as_posix() for path in (ROOT / "plugins").glob("*/skills/*/SKILL.md")
                    if re.search(r"(?m)^disable-model-invocation: true$", frontmatter(path.read_text(encoding="utf-8")))}
-        self.assertLessEqual(set(KEPT_BY_THE_ENTRY), set(NO_IMPLICIT), "a skill kept by its entry still has the Codex twin")
-        self.assertEqual(flagged, set(NO_IMPLICIT) - set(KEPT_BY_THE_ENTRY))
-
-    def test_auto_team_is_kept_by_its_entry(self):  # team spec 決めた方針「呼び出しの守り」, AC-1: no flag, the entry check instead
-        for skill in KEPT_BY_THE_ENTRY:
-            with self.subTest(skill=skill):
-                text = (ROOT / "plugins" / skill / "SKILL.md").read_text(encoding="utf-8")
-                self.assertNotIn("disable-model-invocation", frontmatter(text), "`/loop`'s scheduled turns would not run it")
-                body = text.split("\n---\n", 1)[1]
-                # the entry as tracker's unattended.md lists it; where the first step says it is test_auto_team.py's
-                for word in ("今の回を始めたユーザーのメッセージ", "`/auto:team`", "`/loop <間隔> /auto:team`"):
-                    with self.subTest(word=word):
-                        self.assertIn(word, body)
+        self.assertEqual(flagged, set(NO_IMPLICIT))
 
 
 class UnattendedTurnTest(unittest.TestCase):  # docs/specs/2026-12-11-auto-team.md 決めた方針「当てはまる条件」 (2026-12-16)
@@ -594,12 +577,10 @@ class UnattendedTurnTest(unittest.TestCase):  # docs/specs/2026-12-11-auto-team.
         for path, text in DOCS:
             with self.subTest(path=path.name):
                 self.assertNotIn("CLAUDE_CODE_DISABLE_BACKGROUND_TASKS", text)
-        # that turn is in the run its `/auto:task` message started, so tracker's, review:loop's and dev's unattended rules hold
+        # that turn is in the run its `/auto:task` message started, so tracker's and review:loop's unattended rules hold
         # there as they did when the condition was the whole session (auto:task's behaviour is as it was)
         rules = (ROOT / "plugins" / "tracker" / "skills" / "issue" / "references" / "unattended.md",
-                 ROOT / "plugins" / "review" / "skills" / "loop" / "references" / "unattended.md",
-                 ROOT / "plugins" / "dev" / "skills" / "spec" / "references" / "unattended.md",
-                 ROOT / "plugins" / "dev" / "skills" / "build" / "references" / "unattended.md")
+                 ROOT / "plugins" / "review" / "skills" / "loop" / "references" / "unattended.md")
         for path in rules:
             turn = [line for line in path.read_text(encoding="utf-8").splitlines() if line.startswith("回は、")]
             with self.subTest(path=path.relative_to(ROOT).as_posix()):
@@ -1555,8 +1536,6 @@ class CommandTest(unittest.TestCase):
         paths = [path for path, _ in DOCS] + [
             plugins / "review" / "skills" / "review" / "SKILL.md", plugins / "review" / "skills" / "loop" / "SKILL.md",
             plugins / "review" / "skills" / "loop" / "references" / "unattended.md",
-            # dev:build's own Step 2 (`BASE=$(…)`, `cd "$(…)"`) is read through its unattended.md, which says what runs instead
-            plugins / "dev" / "skills" / "build" / "references" / "unattended.md", plugins / "dev" / "skills" / "spec" / "references" / "unattended.md",
             # tracker:issue's unattended GitHub operations are github-rest.md's (unattended.md), not github.md's
             *[plugins / "tracker" / "skills" / "issue" / name for name in ("SKILL.md", "references/unattended.md", "references/github-rest.md")]]
         found = 0
@@ -1567,9 +1546,6 @@ class CommandTest(unittest.TestCase):
                 with self.subTest(path=name, line=line[:80]):
                     self.assertEqual(denied_forms(line), [])
         self.assertGreaterEqual(found, 100, "the commands are found")
-        build = (plugins / "dev" / "skills" / "build" / "references" / "unattended.md").read_text(encoding="utf-8")
-        assert_words(self, build, ("Step 2 の `cd` の代わりに", "Step 2 の `BASE=$(…)` の代わりに `git -C '<作業ディレクトリ>' rev-parse HEAD` を単独で走らせ",
-                                   "以後の `$BASE`・`<BASE>` には、控えた sha を単一引用符で囲んで書く"))
 
     def test_paths_are_literal(self):  # `[`, `*` and `?` in a path are not a glob that stages other files
         block = code_blocks(sections(GIT, "##")["レビューとコミットに入れるファイル"])[0]

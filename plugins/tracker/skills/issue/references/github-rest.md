@@ -46,7 +46,7 @@ gh api --hostname '<host>' -X POST 'repos/<owner>/<repo>/issues/<N>/comments' -F
 gh api --hostname '<host>' -X POST 'repos/<owner>/<repo>/issues/<N>/labels' -f 'labels[]=<ラベル>'
 gh api --hostname '<host>' -X DELETE 'repos/<owner>/<repo>/issues/<N>/labels/<URL エンコードしたラベル>'
 ```
-呼び出し元ごとに無人で許す付け外しだけに使う（`auto:task` は `auto-stopped` を付けることと、「状態を進める」の中の状態のラベルの付け替え、`auto:team` は `auto-team-running` の付け外し。`unattended.md` の「行うこと」の表）。
+呼び出し元ごとに無人で許す付け外しだけに使う（`auto:task` は `auto-stopped` を付けることと、「状態を進める」の中の状態のラベルの付け替え。`unattended.md` の「行うこと」の表）。
 `PATCH` の `labels` は全体の置き換えになるので使わない。外すラベルは、先に「見る」で付いていることを確かめる（付いていないラベルを外すと 404 が返りうる）。
 
 ## 状態を進める

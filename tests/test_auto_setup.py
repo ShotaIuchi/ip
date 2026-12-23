@@ -465,8 +465,8 @@ class SetupChoicesTest(unittest.TestCase):
         self.assertLessEqual(len(SETUP.splitlines()), SETUP_LINES)
         for kind in (".claude-plugin", ".codex-plugin"):
             with self.subTest(kind=kind):
-                self.assertEqual(load(AUTO / kind / "plugin.json")["version"], "0.6.0")
-        self.assertRegex(README, r"(?m)^\| \[auto\]\(plugins/auto\) \| 0\.6\.0 \| `task` \|")
+                self.assertEqual(load(AUTO / kind / "plugin.json")["version"], "0.7.0")
+        self.assertRegex(README, r"(?m)^\| \[auto\]\(plugins/auto\) \| 0\.7\.0 \| `task` \|")
 
 
 class SlackFlowTest(unittest.TestCase):
@@ -1011,8 +1011,8 @@ class ReadmeTest(unittest.TestCase):
         self.assertNotIn("何もせずに終え", README_AUTO, "a stop writes its reason down")
 
     def test_plugin_entries(self):  # AC-14
-        # the team skills: docs/specs/2026-12-11-auto-team.md AC-1 (their rows are test_auto_team.py's)
-        self.assertEqual({path.parent.name for path in AUTO.glob("skills/*/SKILL.md")}, {"task", "setup", "team", "team-setup", "team-pick"})
+        # team: test_auto_team.py
+        self.assertEqual({path.parent.name for path in AUTO.glob("skills/*/SKILL.md")}, {"task", "setup", "team", "team-setup"})
         self.assertRegex(README, r"(?m)^\| \[auto\]\(plugins/auto\) \| \d+\.\d+\.\d+ \| `task` \| .+\n\| \| \| `setup` \| `auto:task` の通知先")
         descriptions = {load(AUTO / kind / "plugin.json")["description"] for kind in (".claude-plugin", ".codex-plugin")}
         descriptions.add(next(entry for entry in load(ROOT / ".claude-plugin" / "marketplace.json")["plugins"] if entry["name"] == "auto")["description"])

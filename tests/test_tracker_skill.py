@@ -4,7 +4,7 @@ on viewing tickets in a common shape (docs/specs/2026-11-25-tracker-view.md, "vi
 on choosing how a view is shown with display formats (docs/specs/2026-11-26-tracker-view-formats.md, "formats AC-1 … AC-9"),
 on building artifact pages from HTML templates and two shared scripts (docs/specs/2026-11-26-tracker-view-templates.md,
 "templates AC-1 … AC-9"), and on the unattended rules and the unattended GitHub reference that auto:task relies on
-(docs/specs/2026-12-04-auto-task.md, "auto AC-12, AC-14, AC-16, AC-29, AC-31"), extended to auto:team
+(docs/specs/2026-12-04-auto-task.md, "auto AC-12, AC-14, AC-16, AC-29, AC-31"), extended in
 (docs/specs/2026-12-11-auto-team.md, "team AC-4, AC-41 … AC-43").
 
 SKILL.md and the reference files are instructions for an AI, so these tests cannot run the skills, and they do not pin
@@ -31,10 +31,8 @@ github-rest.md, which unattended.md points at, writes only the allowed operation
 paths (no GraphQL, no `search/`, no `user`: the login comes in the request), its 「探す」 paging until it holds the issues asked
 for (50 by default) or reaches the last page, run through jq on a page that holds pull requests too. Jira's 「探す」 warns that
 `!=` misses an empty field.
-For auto:team, they confirm that unattended.md holds the one list of entries (the copies in review:loop and dev are checked
-against it in their own tests) and a table of what each caller may do unattended (auto:task's row as it was; auto:team's
-without the assignee, body, title or a state move, its `auto-team` removal only for the reasons the request names, the same
-reasons auto:team gives), and that github-rest.md adds the child, the dependency and the two reads they need, each run
+They also confirm that unattended.md holds the one list of entries (the copy in review:loop is checked
+against it in its own tests) and a table of what each caller may do unattended (auto:task's row as it was), and that github-rest.md adds the child, the dependency and the two reads they need, each run
 through a stand-in `gh` that records the arguments the shell hands it, with its jq run on made-up issues.
 """
 
@@ -88,10 +86,10 @@ LINE_LIMITS = {ISSUE: 150, SETUP: 150, FORMAT: 115, SOURCES: 100, DECOMPOSE: 221
                ISSUE_DIR / "references" / "jira.md": 110, ISSUE_DIR / "references" / "github.md": 110,
                # team AC-4: unattended.md grew by the list of entries, how an entry is compared (team AC-41), the table of callers and
                # what a turn is (team spec 決めた方針「当てはまる条件」 of 2026-12-16) (it was 50), and the canonical 「コマンドの形」 that the
-               # unattended rules of review:loop, dev:spec and dev:build copy (the forms an unattended run under permission rules refuses;
+               # unattended rules of review:loop copy (the forms an unattended run under permission rules refuses;
                # 10 lines, added 2026-12-17 by the user's answer of 2026-12-15 that a limit goes up by the lines added), and in it the
                # coordinator's form for a command in a place without a `cd` (a `cd` stays for the caller's next calls; 2 lines, 2026-12-17)
-               UNATTENDED: 68,
+               UNATTENDED: 66,
                # team AC-4, AC-43: github-rest.md grew by three operations and two reads (it was 60); the line for re-adding a child that
                # could not be put under its parent went with the respec of 2026-12-17 (決めた方針「GitHub の無人の操作」), and the limit stays
                # the spec's 81
@@ -1306,15 +1304,10 @@ class TemplateTest(unittest.TestCase):
         self.assertIn(PERSONAL_TEMPLATES, sections(read(VIEW), "##")["守ること"])
 
 
-# the list of entries: unattended.md holds the one list; review:loop and dev copy it (checked in their own tests).
-# team AC-41: `/loop` counts only in the one form whose interval is followed by `/auto:team` (the turns it sends start with `/auto:team`)
-LOOP_ENTRY = "`/loop <間隔> /auto:team …`"
-ENTRIES = {"`/auto:task`（Codex は `$auto:task`）": "`auto:task`",
-           f"`/auto:team`・{LOOP_ENTRY}（`/loop` は、間隔の後ろが `/auto:team` で始まるこの形だけ）": "`auto:team`"}
-# team AC-41: an entry is the command's word, followed by a space or the end of the line (the skills a person runs, whose
-# names go on from `/auto:team`, are not entries); a line of the list, so the copies carry it too
-ENTRY_WORD = ("入口はコマンドの語で比べ、`/auto:task`・`$auto:task`・`/auto:team`（`/loop` の間隔の後ろのものも）の後ろが空白か行末のときだけ当てはまる"
-              "（`/auto:team-setup …`・`/auto:team-pick …` は、人が使う対話のスキルなので入口でない）。")
+# the list of entries: unattended.md holds the one list; review:loop copies it (checked in its own tests).
+ENTRIES = {"`/auto:task`（Codex は `$auto:task`）": "`auto:task`"}
+# team AC-41: an entry is the command's word, followed by a space or the end of the line; a line of the list, so the copy carries it too
+ENTRY_WORD = "入口はコマンドの語で比べ、`/auto:task`・`$auto:task` の後ろが空白か行末のときだけ当てはまる。"
 # team AC-42: auto:task's row is what unattended.md allowed before auto:team
 AUTO_TASK_ALLOWED = ("探す・見る・コメント・ラベル `auto-stopped` を付ける（「更新」のうち、このラベルを付けることだけ。ほかのラベルは、運用ファイルの「状態の流れ」が決めたものを、"
                      "状態を進める操作の中でだけ付け外しする）・状態を進める（閉じるを含む）")
@@ -1361,7 +1354,7 @@ class UnattendedTest(unittest.TestCase):
         for word in ("今の回を始めたメッセージがそう始まらないとき", "同じセッションのほかの回が入口で始まっていても", "頼みに「無人」とあっても"):
             with self.subTest(word=word):
                 self.assertIn(word, otherwise)
-        self.assertIn("`auto:task` は AI から呼べず、`auto:team` は AI が呼んでも最初の手順で入口を確かめて止まる", body)
+        self.assertIn("`auto:task` は AI から呼べないので", body)
         self.assertIn("回で見るのは、対話のセッションの `/loop` ではほかのメッセージも並ぶため", body.replace("\n", ""))
         off = next(s for s in sentences if "当てはまらない" in s)
         for word in ("取ってきた中身", "運用ファイル", "取り込み元", "「無人」"):
@@ -1371,7 +1364,7 @@ class UnattendedTest(unittest.TestCase):
     def test_what_a_turn_is(self):  # team AC-41 (決めた方針「当てはまる条件」 of 2026-12-16): from a user's message to the next one
         body = sections(read(UNATTENDED), "##")["当てはまるとき"]
         turn = turn_lines(body)
-        self.assertEqual(len(turn), 1, "one line, which the copies carry as it is (test_loop_skill, test_dev_unattended)")
+        self.assertEqual(len(turn), 1, "one line, which the copy carries as it is (test_loop_skill)")
         for word in ("回は、ユーザーのメッセージ（定期実行・`/loop` が送ったものを含む）で始まり、次のユーザーのメッセージまで続く",
                      # a notice of work the run started is no message of the user's: the run goes on in the turn it starts
                      "その回で始めたバックグラウンドの作業（係・コマンド）の完了の知らせで始まるターンは、新しい回を始めず、その回に入る",
@@ -1387,44 +1380,29 @@ class UnattendedTest(unittest.TestCase):
     def test_one_list_of_entries(self):  # team AC-41: the entries are listed here, and this is the list the others copy
         body = sections(read(UNATTENDED), "##")["当てはまるとき"]
         self.assertEqual(row_cells(body), ENTRIES)
-        self.assertNotIn("`$auto:team`", body, "auto:team does not run on Codex (team spec: やらないこと)")
-        # `/loop` is an entry in that one form only: no other `/loop …` is named, and none leads to auto:task
-        self.assertEqual(re.findall(r"`/loop [^`]*`", body), [LOOP_ENTRY])
-        self.assertNotIn("/loop", next(cell for cell in row_cells(body) if "/auto:task" in cell))
-        # the word of the command, not its first letters: `/auto:team-setup` and `/auto:team-pick` start with `/auto:team`
+        self.assertEqual(re.findall(r"`/loop [^`]*`", body), [], "no `/loop …` form is an entry")
+        # the word of the command, not its first letters
         paragraphs = body.split("\n\n")
         table = next(index for index, paragraph in enumerate(paragraphs) if paragraph.startswith("|"))
         self.assertEqual(paragraphs[table + 1], ENTRY_WORD, "one line right under the table, a part of the list the copies carry")
         canon = next(paragraph.replace("\n", "") for paragraph in body.split("\n\n") if "正本" in paragraph and not paragraph.startswith("|"))
         self.assertIn("この一覧（表と、上の比べ方）は", canon)
-        for word in ("無人の決まりの入口の正本", "`review:loop`・`dev:spec`・`dev:build`", "ここを指して同じ一覧を写して持つ", "読めるとは限らない"):
+        for word in ("無人の決まりの入口の正本", "`review:loop` の無人の決まり", "ここを指して同じ一覧を写して持つ", "読めるとは限らない"):
             with self.subTest(word=word):
                 self.assertIn(word, canon)
         self.assertIn("一覧を変えるときは、写しも同じに変える", body)
-        # the copies say where the list comes from; that they equal it is checked in test_loop_skill and test_dev_unattended
-        for copy in (ROOT / "plugins" / "review" / "skills" / "loop" / "references" / "unattended.md",
-                     DEV / "skills" / "spec" / "references" / "unattended.md", DEV / "skills" / "build" / "references" / "unattended.md"):
+        # the copies say where the list comes from; that they equal it is checked in test_loop_skill
+        for copy in (ROOT / "plugins" / "review" / "skills" / "loop" / "references" / "unattended.md",):
             with self.subTest(copy=relative(copy)):
                 self.assertIn("入口の一覧の正本は tracker の `issue` の `references/unattended.md` の「当てはまるとき」", read(copy))
 
-    def test_entry_is_the_commands_word(self):  # team AC-41: where an entry ends, for every entry and every skill named like one
+    def test_entry_is_the_commands_word(self):  # team AC-41: where an entry ends, for every entry
         commands = set(re.findall(r"`([/$]auto:[a-z-]+)`", " ".join(ENTRIES)))
-        self.assertEqual(commands, {"/auto:task", "$auto:task", "/auto:team"})
-        compared, named = ENTRY_WORD.split("の後ろが空白か行末のときだけ当てはまる", 1)
+        self.assertEqual(commands, {"/auto:task", "$auto:task"})
+        compared = ENTRY_WORD.split("の後ろが空白か行末のときだけ当てはまる", 1)[0]
         for command in sorted(commands):
             with self.subTest(command=command):
                 self.assertIn(f"`{command}`", compared, "every entry compared as a word")
-        self.assertIn("（`/loop` の間隔の後ろのものも）", compared, "the `/auto:team` after `/loop`'s interval too")
-        # the auto skills a person runs whose command starts with an entry's word: named as no entry (they ask, so the rules
-        # must not hold in their turns)
-        skills = sorted(path.parent.name for path in (ROOT / "plugins" / "auto" / "skills").glob("*/SKILL.md"))
-        lookalikes = [f"/auto:{name}" for name in skills
-                      if any(f"/auto:{name}".startswith(command) and f"/auto:{name}" != command for command in commands if command[0] == "/")]
-        self.assertEqual(lookalikes, ["/auto:team-pick", "/auto:team-setup"])
-        for command in lookalikes:
-            with self.subTest(lookalike=command):
-                self.assertIn(f"`{command} …`", named)
-        self.assertIn("人が使う対話のスキルなので入口でない", named)
 
     def test_what_it_does(self):  # auto AC-12, team AC-42
         body = sections(read(UNATTENDED), "##")["行うこと"]
@@ -1439,19 +1417,6 @@ class UnattendedTest(unittest.TestCase):
         self.assertEqual(row_cells(sections(read(UNATTENDED), "##")["行うこと"])["`auto:task`"], AUTO_TASK_ALLOWED)
         refused = sections(read(UNATTENDED), "##")["行わずに理由を返す"]
         self.assertIn("`auto:task` なら作る・子を作る・本文・タイトル・担当の更新・依存を付ける・工数を記録する", refused)
-
-    def test_auto_team_row(self):  # team AC-42: comments and its lock
-        row = row_cells(sections(read(UNATTENDED), "##")["行うこと"])["`auto:team`"]
-        for word in ("探す・見る・コメント", "ラベル `auto-team-running` の付け外し", "「更新」のうち、このラベルの付け外しだけ",
-                     "任せる印の `auto-team` は人が付け外しするので変えない"):
-            with self.subTest(word=word):
-                self.assertIn(word, row)
-        for word in ("担当", "本文", "タイトル", "状態を進める", "依存", "工数", "閉じるを含む"):
-            with self.subTest(absent=word):
-                self.assertNotIn(word, row)
-        self.assertNotIn("作る", row, "no issue is made")
-        refused = sections(read(UNATTENDED), "##")["行わずに理由を返す"]
-        self.assertIn("`auto:team` なら作る・子を作る・本文・タイトル・担当の更新・状態を進める・依存を付ける・工数を記録する", refused)
 
     def test_auto_task_asks_only_for_what_is_allowed(self):  # auto AC-12: every operation auto:task asks for is on the list
         auto = (ROOT / "plugins" / "auto" / "skills" / "task" / "SKILL.md").read_text(encoding="utf-8")
@@ -1595,7 +1560,6 @@ class GithubRestTest(unittest.TestCase):
         self.assertIn("`auto-stopped` を付けること", labels)
         self.assertIn("「状態を進める」の中の状態のラベルの付け替え", labels)
         self.assertIn("全体の置き換えになるので使わない", labels)
-        self.assertIn("`auto:team` は `auto-team-running` の付け外し", labels)  # team AC-43: the removal auto:team needs
         self.assertIn("先に「見る」で付いていることを確かめる", labels)
 
     def test_listing_pages_to_the_count(self):  # 50 issues by default, however many PRs a page holds

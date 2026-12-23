@@ -686,7 +686,7 @@ class PluginShapeTest(unittest.TestCase):
             with self.subTest(kind=kind):
                 manifest = load(INBOX / kind / "plugin.json")
                 self.assertEqual(manifest["name"], "inbox")
-                self.assertEqual(manifest["version"], "0.1.0")
+                self.assertEqual(manifest["version"], "0.2.0")
         self.assertEqual(load(INBOX / ".codex-plugin" / "plugin.json")["skills"], "./skills/")
         sources = {e["name"]: e["source"] for e in load(ROOT / ".claude-plugin" / "marketplace.json")["plugins"]}
         self.assertEqual(sources.get("inbox"), "./plugins/inbox")
@@ -713,7 +713,8 @@ class PluginShapeTest(unittest.TestCase):
                 self.assertRegex(text, r"inbox:\w+.*を使う")
 
     def test_line_limits(self):  # AC-2, AC-19, decided: 長さ
-        limits = {**{p: 150 for p in SKILL.values()}, RECORD: 200, STORE: 200, HTML: 100, CSS: 300, JS: 600, DATA: 400, PATTERNS_JS: 60,
+        # setup was 150; it grew by the lines that connect an existing box and change the default
+        limits = {**{p: 150 for p in SKILL.values()}, SKILL["setup"]: 164, RECORD: 200, STORE: 200, HTML: 100, CSS: 300, JS: 600, DATA: 400, PATTERNS_JS: 60,
                   SCAN: 350, ALLOW: 350, COPIES: 150, CLOCK: 100, RECORD_PY: 500, SHELL: 150}
         for path, limit in limits.items():
             with self.subTest(path=relative(path)):
@@ -778,10 +779,21 @@ class PluginShapeTest(unittest.TestCase):
                     self.assertIn(module, {*sys.stdlib_module_names, "__future__", *local.get(path, ())})
 
 
+class ConnectTest(unittest.TestCase):
+    def test_setup_connects_an_existing_box(self):  # one the person owns, kept as it is, then checked like a recreated one
+        step = steps(read(SKILL["setup"]))[1]
+        self.assertIn("- 引数が URL なら、下の「既にある受け箱につなぐ」", step)
+        body = step.split("### 既にある受け箱につなぐ", 1)[1]
+        for word in ("`list_artifacts`", "`ip-inbox` の印が無ければ", "自分のページでなければ", "確認を取り", '`"declared": false` を付ける', "Step 4 に進み"):
+            with self.subTest(word=word):
+                self.assertIn(word, body)
+        self.assertIn("設定の `default` だけを直して終わる", step)
+
+
 class ReadmeTest(unittest.TestCase):
     def test_plugin_table(self):  # AC-4
         readme = read(README)
-        self.assertRegex(readme, r"(?m)^\| \[inbox\]\(plugins/inbox\) \| 0\.1\.0 \| `setup` \| \S")
+        self.assertRegex(readme, r"(?m)^\| \[inbox\]\(plugins/inbox\) \| 0\.2\.0 \| `setup` \| \S")
         rows = readme.split("| [inbox](plugins/inbox) |", 1)[1].split("\n| [", 1)[0]
         self.assertEqual(re.findall(r"(?m)^\| \| \| `(\w+)` \| \S", rows), ["ask", "check", "close", "answer"])
 

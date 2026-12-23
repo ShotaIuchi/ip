@@ -1,3 +1,3 @@
-# Codex: AI が会話の中から勝手に呼ばない（Claude Code は /loop の定期の回で動くよう disable-model-invocation を付けず、SKILL.md の「守ること」の入口の確かめで止める。$<plugin>:<skill> で呼べば動く）
+# Codex: AI が会話の中から勝手に呼ばない（SKILL.md の disable-model-invocation: true と同じ。$<plugin>:<skill> で呼べば動く）
 policy:
   allow_implicit_invocation: false
