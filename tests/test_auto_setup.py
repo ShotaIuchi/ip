@@ -465,8 +465,8 @@ class SetupChoicesTest(unittest.TestCase):
         self.assertLessEqual(len(SETUP.splitlines()), SETUP_LINES)
         for kind in (".claude-plugin", ".codex-plugin"):
             with self.subTest(kind=kind):
-                self.assertEqual(load(AUTO / kind / "plugin.json")["version"], "0.8.0")
-        self.assertRegex(README, r"(?m)^\| \[auto\]\(plugins/auto\) \| 0\.8\.0 \| `task` \|")
+                self.assertEqual(load(AUTO / kind / "plugin.json")["version"], "0.8.1")
+        self.assertRegex(README, r"(?m)^\| \[auto\]\(plugins/auto\) \| 0\.8\.1 \| `task` \|")
 
 
 class SlackFlowTest(unittest.TestCase):

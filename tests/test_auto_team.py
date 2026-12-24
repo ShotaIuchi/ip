@@ -28,8 +28,9 @@ class ShapeTest(unittest.TestCase):
 
 class TeamTest(unittest.TestCase):
     def test_the_request(self):
-        rules = dict(re.findall(r"(?m)^- \*\*(.+?)\*\*: (.+)$", TEAM))
-        for name, words in {"進め方": ("依存関係", "並行", "1つのブランチ（PR）"),
+        rules = dict(re.findall(r"(?ms)^- \*\*(.+?)\*\*: (.+?)(?=^- |\Z)", TEAM))
+        for name, words in {"進め方": ("ソースコード単位の依存", "並行", "親（エピックなど）が同じ: 1つのブランチ（PR）にまとめる",
+                                    "親が違う（親が無いものも）: 別の PR にする", "依存先のブランチから切り"),
                             "判断": ("推奨の案", "`inbox:ask`", "回答待ち"),
                             "止めない": ("全体を止めない", "`inbox:check`"),
                             "PR": ("最初から Open", "マージは人が行う"),
