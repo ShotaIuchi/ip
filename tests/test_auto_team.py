@@ -1,4 +1,5 @@
-"""auto:team, a fixed request in one command, and auto:team-setup, which readies its inbox. The tests keep the lines of the request, and that nothing of the former machinery
+"""auto:team, a fixed request in one command, and auto:team-setup, which readies its inbox, and
+auto:team-pickup, which picks its tickets. The tests keep the lines of the request, and that nothing of the former machinery
 (labels, lock, /loop, unattended rules in the other plugins) comes back."""
 import re
 import unittest
@@ -6,7 +7,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 SKILLS = ROOT / "plugins" / "auto" / "skills"
-TEXTS = {name: (SKILLS / name / "SKILL.md").read_text(encoding="utf-8") for name in ("team", "team-setup")}
+TEXTS = {name: (SKILLS / name / "SKILL.md").read_text(encoding="utf-8") for name in ("team", "team-setup", "team-pickup")}
 TEAM = TEXTS["team"]
 LINES = 100  # each skill stays one short file
 
@@ -51,6 +52,14 @@ class SetupTest(unittest.TestCase):
                 self.assertIn(word, text)
 
 
+class PickupTest(unittest.TestCase):
+    def test_it_only_reads_and_ends_with_the_command(self):
+        text = TEXTS["team-pickup"]
+        for word in ("チケットは変えない", "難しさの目安", "依存", "`auto:task` が進めている", "自分では始めない", "/auto:team <チケットの URL かキー…>"):
+            with self.subTest(word=word):
+                self.assertIn(word, text)
+
+
 class SeparationTest(unittest.TestCase):
     def test_auto_task_holds_nothing_for_auto_team(self):  # AC-7: only the conditions that keep it off tickets the former auto:team marked
         for path in sorted((SKILLS / "task").rglob("*")):
@@ -61,8 +70,9 @@ class SeparationTest(unittest.TestCase):
 
     def test_the_former_machinery_is_gone(self):
         plugins = ROOT / "plugins"
-        self.assertEqual(sorted(p.name for p in SKILLS.glob("team*")), ["team", "team-setup"])
-        self.assertNotRegex(TEXTS["team-setup"], r"auto-team|ラベル|ロック|/loop")
+        self.assertEqual(sorted(p.name for p in SKILLS.glob("team*")), ["team", "team-pickup", "team-setup"])
+        for name in ("team-setup", "team-pickup"):
+            self.assertNotRegex(TEXTS[name], r"auto-team|ラベル|(?<!ブ)ロック|/loop")
         for path in sorted(p for name in ("tracker", "review", "dev") for p in (plugins / name).rglob("*.md")):
             with self.subTest(path=path.relative_to(ROOT).as_posix()):
                 self.assertNotRegex(path.read_text(encoding="utf-8"), r"auto:team|auto-team")
