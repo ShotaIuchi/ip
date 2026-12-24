@@ -1,6 +1,6 @@
 {
   "name": "auto",
-  "version": "0.8.1",
+  "version": "0.8.2",
   "description": "Pick your small tickets from a scheduled run and take them unattended to a merged PR, stopping only for decisions that are hard to change later; hand over a set of tickets at once with one command, worked in parallel to open PRs that are watched and fixed, with questions put in the inbox; set where auto:task notifies and which accounts it uses, per machine and per repository; choose, connect or create the inbox auto:team asks in; pick the tickets to hand it",
   "author": { "name": "ShotaIuchi" },
   "skills": "./skills/"
